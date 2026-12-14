@@ -1,0 +1,73 @@
+{
+  "$comment": "Copy to daily-schedule.json and edit. working_dir values are placeholders: point them at YOUR tool folders. executable/args/game_process_names were checked against BetterGI 0.68, March7thAssistant 2026.12.12, ZZZ-OneDragon 2.6.2 and MaaPetit 0.2.6 (the same queue arguments OK-Manager uses). args are passed verbatim; allowed placeholders: {working_dir} {date} {log_dir} {step_id}. BetterGI only exits after One-Dragon if its One-Dragon profile's completion action (完成后操作) is set to exit BetterGI.",
+  "schemaVersion": 1,
+  "log_dir": "logs",
+  "kill_grace_seconds": 20,
+  "stop_on_failure": false,
+  "steps": [
+    {
+      "id": "genshin",
+      "enabled": true,
+      "name": "Genshin Impact via BetterGI",
+      "tool_type": "bettergi",
+      "game_id": "genshin_cn",
+      "working_dir": "D:/Tools/BetterGI",
+      "executable": "BetterGI.exe",
+      "args": ["startOneDragon"],
+      "completion_mode": "process_exit",
+      "timeout_minutes": 90,
+      "game_process_names": ["YuanShen.exe"],
+      "stop_game_after_run": true,
+      "config_path": "User/config.json",
+      "cooldown_seconds": 30
+    },
+    {
+      "id": "hsr",
+      "enabled": true,
+      "name": "Honkai: Star Rail via March7thAssistant",
+      "tool_type": "march7th",
+      "game_id": "hsr_cn",
+      "working_dir": "D:/Tools/March7thAssistant",
+      "executable": "March7th Assistant.exe",
+      "args": ["main", "--non-interactive", "--after-finish", "Exit"],
+      "completion_mode": "process_exit",
+      "timeout_minutes": 90,
+      "game_process_names": ["StarRail.exe"],
+      "stop_game_after_run": true,
+      "config_path": "userdata/config.yaml",
+      "cooldown_seconds": 30
+    },
+    {
+      "id": "zzz",
+      "enabled": true,
+      "name": "Zenless Zone Zero via ZZZ-OneDragon",
+      "tool_type": "zzz_onedragon",
+      "game_id": "zzz_os",
+      "working_dir": "D:/Tools/ZZZ-OneDragon",
+      "executable": "OneDragon-RuntimeLauncher.exe",
+      "args": ["--onedragon", "--close-game"],
+      "completion_mode": "process_exit",
+      "timeout_minutes": 90,
+      "game_process_names": ["ZenlessZoneZero.exe"],
+      "stop_game_after_run": true,
+      "config_path": "config/01/one_dragon/_group.yml",
+      "cooldown_seconds": 30
+    },
+    {
+      "id": "petit",
+      "enabled": true,
+      "name": "Petit Planet via MaaPetit",
+      "tool_type": "maapetit",
+      "game_id": "petit_cn",
+      "working_dir": "D:/Tools/MaaPetit",
+      "executable": "MaaPetit.exe",
+      "args": ["--autostart", "--quit-after-run"],
+      "completion_mode": "process_exit",
+      "timeout_minutes": 90,
+      "game_process_names": ["PetitPlanet.exe"],
+      "stop_game_after_run": true,
+      "config_path": "config/mxu-MaaPetit.json",
+      "cooldown_seconds": 0
+    }
+  ]
+}

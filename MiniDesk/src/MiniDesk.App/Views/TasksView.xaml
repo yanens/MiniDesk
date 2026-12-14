@@ -1,0 +1,178 @@
+<UserControl x:Class="MiniDesk.App.Views.TasksView" x:Name="Root" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:MiniDesk.App.Localization">
+ <UserControl.Resources>
+  <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Margin" Value="0,8,0,2"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></Style>
+  <Style x:Key="TaskDot" TargetType="Ellipse"><Setter Property="Width" Value="8"/><Setter Property="Height" Value="8"/><Setter Property="Fill" Value="{DynamicResource MutedBrush}"/><Setter Property="VerticalAlignment" Value="Center"/><Style.Triggers><DataTrigger Binding="{Binding StatusKind}" Value="connected"><Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="working"><Setter Property="Fill" Value="{DynamicResource AccentBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="failed"><Setter Property="Fill" Value="{DynamicResource ErrorBrush}"/></DataTrigger></Style.Triggers></Style>
+  <Style x:Key="ToolbarGlyphButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="7,4"/><Setter Property="Margin" Value="0,0,4,0"/></Style>
+  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="{DynamicResource RadiusMedium}"/><Setter Property="Padding" Value="10"/></Style>
+  <Style x:Key="CardHeader" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/></Style>
+  <Style x:Key="CountBadge" TargetType="Border"><Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}"/><Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="7,1"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+ </UserControl.Resources>
+ <Grid x:Name="Page" DataContext="{Binding Tasks}">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="200"/><RowDefinition Height="Auto"/><RowDefinition x:Name="LogRow" Height="160" MinHeight="72" MaxHeight="480"/></Grid.RowDefinitions>
+
+  <!-- Row 0: page header and queue controls -->
+  <DockPanel Margin="0,0,0,12">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+    <Button x:Name="StartQueueButton" Content="{l:Tr TaskStartQueue}" Command="{Binding StartQueueCommand}" Style="{StaticResource PrimaryButton}" ToolTip="{l:Tr TaskStartQueueTooltip}"/>
+    <Button Command="{Binding SkipCommand}" ToolTip="{l:Tr TaskSkipCurrent}" AutomationProperties.Name="{l:Tr TaskSkipCurrent}"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconSkipForward}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskSkipCurrent}" Margin="6,0,0,0"/></StackPanel></Button>
+    <Button Command="{Binding StopCommand}" Style="{StaticResource DestructiveButton}" ToolTip="{l:Tr TaskStop}" AutomationProperties.Name="{l:Tr TaskStop}" Margin="0"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconStop}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskStop}" Margin="6,0,0,0"/></StackPanel></Button>
+   </StackPanel>
+   <StackPanel VerticalAlignment="Center"><TextBlock Text="{l:Tr TasksTitle}" Style="{StaticResource PageTitle}" Margin="0"/><TextBlock Text="{l:Tr TasksSubtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{l:Tr TasksSubtitle}"/></StackPanel>
+  </DockPanel>
+
+  <!-- Row 1: queue card | splitter | detail tabs -->
+  <Grid x:Name="Workspace" Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition x:Name="ListColumn" Width="290" MinWidth="220" MaxWidth="460"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="420"/></Grid.ColumnDefinitions>
+   <Border x:Name="QueueCard" Style="{StaticResource Card}">
+    <DockPanel>
+     <DockPanel DockPanel.Dock="Top" Margin="2,0,0,8">
+      <Button DockPanel.Dock="Right" Content="{l:Tr TaskResetToday}" Command="{Binding ResetTodayCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="28" Margin="0" ToolTip="{l:Tr TaskResetTodayTooltip}"/>
+      <StackPanel Orientation="Horizontal"><TextBlock Text="{l:Tr TaskQueueHeader}" Style="{StaticResource CardHeader}"/><Border Style="{StaticResource CountBadge}"><TextBlock Text="{Binding Items.Count}" Style="{StaticResource Caption}"/></Border></StackPanel>
+     </DockPanel>
+     <StackPanel x:Name="QueueActions" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+      <Button x:Name="AddTaskButton" Click="AddTask_Click" IsEnabled="{Binding CanEdit}" Style="{StaticResource ToolbarGlyphButton}" ToolTip="{l:Tr TaskAdd}" AutomationProperties.Name="{l:Tr TaskAdd}"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconPlus}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskAdd}" Margin="6,0,0,0"/></StackPanel>
+       <Button.ContextMenu><ContextMenu x:Name="TemplateMenu" ItemsSource="{Binding Templates}"><ContextMenu.ItemContainerStyle><Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}"><Setter Property="Header" Value="{Binding Name}"/><Setter Property="CommandParameter" Value="{Binding Id}"/><Setter Property="Command" Value="{Binding DataContext.AddTemplateCommand,RelativeSource={RelativeSource AncestorType=ContextMenu}}"/></Style></ContextMenu.ItemContainerStyle></ContextMenu></Button.ContextMenu>
+      </Button>
+      <Button x:Name="DuplicateTaskButton" Command="{Binding DuplicateTaskCommand}" Style="{StaticResource ToolbarGlyphButton}" ToolTip="{l:Tr TaskDuplicateTooltip}" AutomationProperties.Name="{l:Tr TaskDuplicate}"><Path Data="{StaticResource IconCopy}" Style="{StaticResource Glyph}" Width="14" Height="14"/></Button>
+      <Button Command="{Binding MoveUpCommand}" Style="{StaticResource ToolbarGlyphButton}" ToolTip="{l:Tr TaskMoveUp}" AutomationProperties.Name="{l:Tr TaskMoveUp}"><Path Data="{StaticResource IconArrowUp}" Style="{StaticResource Glyph}" Width="14" Height="14"/></Button>
+      <Button Command="{Binding MoveDownCommand}" Style="{StaticResource ToolbarGlyphButton}" ToolTip="{l:Tr TaskMoveDown}" AutomationProperties.Name="{l:Tr TaskMoveDown}"><Path Data="{StaticResource IconArrowDown}" Style="{StaticResource Glyph}" Width="14" Height="14"/></Button>
+      <Button Content="{l:Tr Delete}" Command="{Binding DeleteTaskCommand}" Style="{StaticResource DestructiveButton}" Padding="8,4" Margin="0"/>
+     </StackPanel>
+     <Grid>
+      <ListBox x:Name="TaskList" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" AutomationProperties.Name="{l:Tr TaskQueueHeader}" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource NavigationItem}"><Setter Property="Height" Value="60"/></Style></ListBox.ItemContainerStyle>
+       <ListBox.ItemTemplate><DataTemplate><DockPanel>
+        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Enabled}" IsEnabled="{Binding DataContext.CanEdit,ElementName=Page}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="{l:Tr TaskEnabled}" AutomationProperties.Name="{l:Tr TaskEnabled}"/>
+        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0"><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Ellipse Style="{StaticResource TaskDot}" Margin="0,0,6,0"/><TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}"/></StackPanel><TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}" HorizontalAlignment="Right"/></StackPanel>
+        <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/><TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Subtitle}"/><TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/></StackPanel>
+       </DockPanel></DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock Text="{l:Tr TaskEmpty}" TextWrapping="Wrap" Margin="8" VerticalAlignment="Top" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Items.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+     </Grid>
+    </DockPanel>
+   </Border>
+   <GridSplitter x:Name="ListSplitter" Grid.Column="1" Style="{StaticResource VerticalSplitter}" Margin="2,0" ToolTip="{l:Tr TaskListSplitter}" AutomationProperties.Name="{l:Tr TaskListSplitter}"/>
+   <TabControl x:Name="DetailTabs" Grid.Column="2" SelectedIndex="{Binding SelectedTab}" AutomationProperties.Name="{l:Tr TasksTitle}">
+    <TabItem x:Name="TaskSettingsTab" Header="{l:Tr TaskTabSettings}" AutomationProperties.Name="{l:Tr TaskTabSettings}">
+     <DockPanel>
+      <!-- Sticky action bar: always visible without scrolling -->
+      <Border x:Name="EditorActionBar" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,8,8,0" Visibility="{Binding HasSelection,Converter={StaticResource BoolVisibility}}">
+       <StackPanel IsEnabled="{Binding CanEdit}">
+        <WrapPanel Orientation="Horizontal"><Button Content="{l:Tr Save}" Command="{Binding SaveTaskCommand}" Style="{StaticResource PrimaryButton}"/><Button Content="{l:Tr Revert}" Command="{Binding RevertTaskCommand}"/><Button Content="{l:Tr TaskApplyTemplate}" Command="{Binding ApplyTemplateCommand}" ToolTip="{l:Tr TaskApplyTemplateTooltip}"/><Button Command="{Binding RunStepCommand}" ToolTip="{l:Tr TaskRunStepTooltip}" AutomationProperties.Name="{l:Tr TaskRunStep}"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconPlay}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskRunStep}" Margin="6,0,0,0"/></StackPanel></Button></WrapPanel>
+        <TextBlock x:Name="EditorFeedbackText" Text="{Binding EditorFeedback}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding HasEditorFeedback,Converter={StaticResource BoolVisibility}}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/><Style.Triggers><DataTrigger Binding="{Binding EditorFeedbackIsError}" Value="True"><Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+       </StackPanel>
+      </Border>
+      <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto"><StackPanel MaxWidth="760" HorizontalAlignment="Stretch" Margin="0,0,8,12">
+       <TextBlock Text="{l:Tr TaskNoSelection}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="4,4,4,0" Visibility="{Binding NoSelection,Converter={StaticResource BoolVisibility}}"/>
+       <GroupBox x:Name="TaskEditor" Header="{l:Tr TaskEditorSection}" Style="{StaticResource SettingsGroup}" Margin="0" Visibility="{Binding HasSelection,Converter={StaticResource BoolVisibility}}"><StackPanel IsEnabled="{Binding CanEdit}">
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <StackPanel><TextBlock Text="{l:Tr Name}" Style="{StaticResource FieldLabel}" Margin="0,0,0,2"/><TextBox Text="{Binding Draft.Name}" MaxLength="80" AutomationProperties.Name="{l:Tr Name}"/></StackPanel>
+         <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr TaskToolType}" Style="{StaticResource FieldLabel}" Margin="0,0,0,2"/><ComboBox ItemsSource="{Binding ToolTypes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding DraftToolType}" AutomationProperties.Name="{l:Tr TaskToolType}"/></StackPanel>
+         <StackPanel Grid.Row="1"><TextBlock Text="{l:Tr TaskGame}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding GameIds}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding DraftGameId}" AutomationProperties.Name="{l:Tr TaskGame}"/></StackPanel>
+         <StackPanel Grid.Row="1" Grid.Column="2"><TextBlock Text="{l:Tr TaskGameAccount}" Style="{StaticResource FieldLabel}"/><ComboBox x:Name="AccountPicker" ItemsSource="{Binding AccountOptions}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding DraftGameAccountId}" AutomationProperties.Name="{l:Tr TaskGameAccount}"/></StackPanel>
+         <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding AccountHint}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </Grid>
+        <TextBlock Text="{l:Tr TaskWorkingDir}" Style="{StaticResource FieldLabel}"/>
+        <DockPanel><Button DockPanel.Dock="Right" Content="{l:Tr TaskBrowse}" Command="{Binding BrowseWorkingDirCommand}" Margin="8,0,0,0"/><TextBox Text="{Binding Draft.WorkingDir}" MaxLength="260" AutomationProperties.Name="{l:Tr TaskWorkingDir}"/></DockPanel>
+        <TextBlock Text="{l:Tr TaskExecutable}" Style="{StaticResource FieldLabel}"/>
+        <DockPanel><Button DockPanel.Dock="Right" Content="{l:Tr TaskBrowse}" Command="{Binding BrowseExecutableCommand}" Margin="8,0,0,0"/><TextBox Text="{Binding Draft.Executable}" MaxLength="260" AutomationProperties.Name="{l:Tr TaskExecutable}"/></DockPanel>
+        <TextBlock Text="{l:Tr TaskPathHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock Text="{l:Tr TaskArgs}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding ArgsText}" AcceptsReturn="True" TextWrapping="NoWrap" MinHeight="54" MaxHeight="120" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="{l:Tr TaskArgs}"/>
+        <TextBlock Text="{l:Tr TaskArgsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <StackPanel><TextBlock Text="{l:Tr TaskCompletion}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding CompletionModes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding CompletionMode}" AutomationProperties.Name="{l:Tr TaskCompletion}"/></StackPanel>
+         <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr TaskTimeout}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.TimeoutMinutes,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr TaskTimeout}"/></StackPanel>
+         <StackPanel Grid.Column="4"><TextBlock Text="{l:Tr TaskCooldown}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.CooldownSeconds,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr TaskCooldown}"/></StackPanel>
+        </Grid>
+        <StackPanel Visibility="{Binding IsLogPattern,Converter={StaticResource BoolVisibility}}">
+         <TextBlock Text="{l:Tr TaskCompletionPattern}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.CompletionPattern}" MaxLength="512" FontFamily="Consolas" AutomationProperties.Name="{l:Tr TaskCompletionPattern}"/>
+         <TextBlock Text="{l:Tr TaskCompletionLogPath}" Style="{StaticResource FieldLabel}"/>
+         <DockPanel><Button DockPanel.Dock="Right" Content="{l:Tr TaskBrowse}" Command="{Binding BrowseLogCommand}" Margin="8,0,0,0"/><TextBox Text="{Binding Draft.CompletionLogPath}" MaxLength="260" AutomationProperties.Name="{l:Tr TaskCompletionLogPath}"/></DockPanel>
+         <TextBlock Text="{l:Tr TaskCompletionHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </StackPanel>
+        <CheckBox Content="{l:Tr TaskStopGame}" IsChecked="{Binding Draft.StopGameAfterRun}" Margin="0,12,0,0"/>
+        <TextBlock Text="{l:Tr TaskGameProcesses}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding ProcessesText}" AutomationProperties.Name="{l:Tr TaskGameProcesses}"/>
+       </StackPanel></GroupBox>
+       <Expander x:Name="QueueSettingsExpander" Header="{l:Tr TaskQueueRunnerSection}" Style="{StaticResource SettingsExpander}" IsExpanded="{Binding QueueSettingsExpanded}">
+        <StackPanel IsEnabled="{Binding CanEdit}">
+         <TextBlock Text="{l:Tr TaskQueueSection}" Style="{StaticResource CardHeader}" Margin="0,2,0,0"/>
+         <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel><TextBlock Text="{l:Tr TaskMode}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding ExecutionModes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding ExecutionMode}" AutomationProperties.Name="{l:Tr TaskMode}"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr TaskTargetConnection}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding TargetConnections}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding TargetConnectionId}" AutomationProperties.Name="{l:Tr TaskTargetConnection}"/></StackPanel>
+         </Grid>
+         <TextBlock Text="{l:Tr TaskModeHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+         <CheckBox Content="{l:Tr TaskAutoViewOnly}" IsChecked="{Binding AutoViewOnly}" Margin="0,10,0,0"/>
+         <CheckBox Content="{l:Tr TaskSkipCompleted}" IsChecked="{Binding SkipCompletedToday}"/>
+         <CheckBox Content="{l:Tr TaskStopOnFailure}" IsChecked="{Binding StopOnFailure}"/>
+         <TextBlock Text="{l:Tr TaskKillGrace}" Style="{StaticResource FieldLabel}"/><TextBox Width="110" HorizontalAlignment="Left" Text="{Binding KillGraceSeconds,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr TaskKillGrace}"/>
+         <StackPanel Visibility="{Binding IsRunnerMode,Converter={StaticResource BoolVisibility}}">
+          <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,14,0,10"/>
+          <TextBlock Text="{l:Tr TaskRunnerSection}" Style="{StaticResource CardHeader}"/>
+          <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+           <StackPanel><TextBlock Text="{l:Tr TaskRunnerHost}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding RunnerHost}" MaxLength="16" AutomationProperties.Name="{l:Tr TaskRunnerHost}"/></StackPanel>
+           <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr Port}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding RunnerPort,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr Port}"/></StackPanel>
+          </Grid>
+          <TextBlock Text="{Binding TokenState}" Margin="0,8,0,8" TextWrapping="Wrap"/>
+          <WrapPanel Orientation="Horizontal"><Button Content="{l:Tr TaskSetToken}" Command="{Binding SetTokenCommand}"/><Button Content="{l:Tr TaskClearToken}" Command="{Binding ClearTokenCommand}" Style="{StaticResource DestructiveButton}"/><Button Content="{l:Tr TaskTestConnection}" Command="{Binding TestConnectionCommand}"/></WrapPanel>
+          <TextBlock Text="{Binding RunnerState}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+          <TextBlock Text="{l:Tr TaskRunnerHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+         </StackPanel>
+        </StackPanel>
+       </Expander>
+      </StackPanel></ScrollViewer>
+     </DockPanel>
+    </TabItem>
+    <TabItem x:Name="GameAccountsTab" Header="{l:Tr TaskTabGameAccounts}" AutomationProperties.Name="{l:Tr TaskTabGameAccounts}">
+     <Border Style="{StaticResource Card}" Margin="0,0,8,0" Padding="12">
+      <DockPanel DataContext="{Binding GameAccounts}">
+       <DockPanel DockPanel.Dock="Top">
+        <Button DockPanel.Dock="Right" Content="{l:Tr GameAccountRefresh}" Command="{Binding RefreshCommand}" Margin="8,0,0,0"/>
+        <ComboBox x:Name="GamePicker" ItemsSource="{Binding Games}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedGame}" AutomationProperties.Name="{l:Tr TaskGame}"/>
+       </DockPanel>
+       <TextBlock DockPanel.Dock="Top" Text="{Binding ModeText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+       <StackPanel DockPanel.Dock="Bottom">
+        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,8,0,10"/>
+        <WrapPanel Orientation="Horizontal">
+         <Button Content="{l:Tr GameAccountCapture}" Command="{Binding CaptureCommand}" Style="{StaticResource PrimaryButton}" ToolTip="{l:Tr GameAccountCaptureTooltip}"/>
+         <Button Content="{l:Tr GameAccountSwitch}" Command="{Binding SwitchCommand}" ToolTip="{l:Tr GameAccountSwitchTooltip}"/>
+         <Button Content="{l:Tr GameAccountRename}" Command="{Binding RenameCommand}"/>
+         <Button Content="{l:Tr Delete}" Command="{Binding DeleteCommand}" Style="{StaticResource DestructiveButton}" Margin="0"/>
+        </WrapPanel>
+        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        <TextBlock Text="{l:Tr GameAccountTip}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+       </StackPanel>
+       <Grid Margin="0,8,0,0">
+        <ListBox x:Name="AccountList" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" AutomationProperties.Name="{l:Tr TaskTabGameAccounts}">
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource NavigationItem}"><Setter Property="Height" Value="52"/></Style></ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate><DataTemplate><DockPanel>
+          <Border DockPanel.Dock="Right" Background="{DynamicResource AccentBrush}" CornerRadius="10" Padding="8,2" VerticalAlignment="Center" Visibility="{Binding IsActive,Converter={StaticResource BoolVisibility}}"><TextBlock Text="{l:Tr GameAccountActive}" Foreground="{DynamicResource AccentTextBrush}" FontSize="11" FontWeight="SemiBold"/></Border>
+          <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Updated}" Style="{StaticResource Caption}"/></StackPanel>
+         </DockPanel></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Text="{Binding EmptyText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="8" VerticalAlignment="Top" IsHitTestVisible="False"/>
+       </Grid>
+      </DockPanel>
+     </Border>
+    </TabItem>
+   </TabControl>
+  </Grid>
+
+  <!-- Row 2: drag to resize the log; Row 3: log card (collapses to its header) -->
+  <GridSplitter x:Name="LogSplitter" Grid.Row="2" Style="{StaticResource HorizontalSplitter}" Margin="0,2" DragCompleted="LogSplitter_DragCompleted" ToolTip="{l:Tr TaskLogSplitter}" AutomationProperties.Name="{l:Tr TaskLogSplitter}"/>
+  <Border x:Name="LogCard" Grid.Row="3" Style="{StaticResource Card}" Padding="10,6">
+   <DockPanel>
+    <DockPanel DockPanel.Dock="Top" MinHeight="24">
+     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+      <Button x:Name="LogToggleButton" Command="{Binding ToggleLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0,0,4,0" ToolTip="{Binding LogToggleText}" AutomationProperties.Name="{Binding LogToggleText}">
+       <StackPanel Orientation="Horizontal"><Path Width="12" Height="12"><Path.Style><Style TargetType="Path" BasedOn="{StaticResource Glyph}"><Setter Property="Data" Value="{StaticResource IconChevronDown}"/><Style.Triggers><DataTrigger Binding="{Binding LogCollapsed}" Value="True"><Setter Property="Data" Value="{StaticResource IconChevronUp}"/></DataTrigger></Style.Triggers></Style></Path.Style></Path><TextBlock Text="{Binding LogToggleText}" Margin="6,0,0,0"/></StackPanel>
+      </Button>
+      <Button Content="{l:Tr ClearDisplay}" Command="{Binding ClearLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center"><TextBlock Text="{l:Tr TaskLog}" Style="{StaticResource CardHeader}"/><Border Style="{StaticResource CountBadge}" ToolTip="{l:Tr TaskLogLines}"><TextBlock Text="{Binding LogLines.Count}" Style="{StaticResource Caption}"/></Border></StackPanel>
+     <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,8,0" ToolTip="{Binding Status}" Foreground="{DynamicResource MutedBrush}"/>
+    </DockPanel>
+    <ListBox x:Name="LogList" ItemsSource="{Binding LogLines}" Margin="0,6,0,0" FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="{l:Tr TaskLog}" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+   </DockPanel>
+  </Border>
+ </Grid>
+</UserControl>

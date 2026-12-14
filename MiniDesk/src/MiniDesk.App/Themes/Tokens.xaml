@@ -1,0 +1,10 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+ <CornerRadius x:Key="RadiusSmall">4</CornerRadius><CornerRadius x:Key="RadiusMedium">8</CornerRadius><CornerRadius x:Key="RadiusLarge">12</CornerRadius>
+ <Thickness x:Key="PagePadding">24,16,24,16</Thickness><Thickness x:Key="ControlPadding">12,6</Thickness>
+ <!-- Narrow frame around the RDP canvas in windowed mode (collapses to 0 in fullscreen/immersive). Rectangular only: WPF cannot clip Win32 child HWNDs. -->
+ <Thickness x:Key="ViewportFrameMargin">6</Thickness><Thickness x:Key="ViewportFrameThickness">1</Thickness>
+ <Style x:Key="KeyboardFocus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate><Rectangle Margin="2" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeDashArray="1 1" RadiusX="3" RadiusY="3"/></ControlTemplate></Setter.Value></Setter></Style>
+ <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+
+<sys:Double x:Key="Space4">4</sys:Double><sys:Double x:Key="Space8">8</sys:Double><sys:Double x:Key="Space12">12</sys:Double><sys:Double x:Key="Space16">16</sys:Double><sys:Double x:Key="Space24">24</sys:Double><sys:Double x:Key="Space32">32</sys:Double><sys:Double x:Key="ControlCompact">28</sys:Double><sys:Double x:Key="ControlNormal">34</sys:Double><sys:Double x:Key="ControlLarge">40</sys:Double><sys:Double x:Key="CaptionSize">12</sys:Double><sys:Double x:Key="BodySize">13</sys:Double><sys:Double x:Key="SubtitleSize">16</sys:Double><sys:Double x:Key="PageTitleSize">22</sys:Double></ResourceDictionary>

@@ -1,0 +1,40 @@
+name: Release preview
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: MiniDesk
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify tag matches project version
+        run: |
+          [xml]$props=Get-Content Directory.Build.props
+          if ($env:GITHUB_REF_NAME -ne ('v'+$props.Project.PropertyGroup.Version)) { throw 'Tag/version mismatch' }
+      - run: dotnet build MiniDesk.sln -c Release -warnaserror
+      - run: dotnet test MiniDesk.sln -c Release --no-build --filter 'Category!=WindowsInteractive'
+      - run: ./scripts/Check-Source.ps1
+      - run: ./scripts/Build-Portable.ps1
+      # Fails clearly if the runner has no licensed compiler. Never downloads and
+      # executes a build-tool installer automatically. Set ISCC for a managed runner.
+      - run: ./scripts/Build-Installer.ps1
+      - run: ./scripts/Generate-ReleaseMetadata.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MiniDesk-release-unsigned
+          path: MiniDesk/artifacts/P4.1/release/*
+      - name: Create draft preview release for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" artifacts/P4.1/release/* --verify-tag --draft --prerelease --title "MiniDesk $env:GITHUB_REF_NAME (unsigned preview)" --notes-file CHANGELOG.md

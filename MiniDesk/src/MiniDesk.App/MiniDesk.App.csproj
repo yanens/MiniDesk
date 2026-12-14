@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <!-- WPF owns generated Main; WinForms ApplicationConfiguration.Initialize is
+      not called. DPI must therefore be declared in the embedded manifest. -->
+ <PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><ApplicationManifest>app.manifest</ApplicationManifest><NoWarn>$(NoWarn);WFO0003</NoWarn></PropertyGroup>
+ <PropertyGroup><ApplicationIcon>../../assets/icons/minidesk.ico</ApplicationIcon></PropertyGroup>
+ <ItemGroup><Resource Include="../../assets/icons/*.ico" Link="Assets/Icons/%(Filename)%(Extension)"/><Resource Include="../../assets/icons/minidesk-256.png" Link="Assets/Icons/minidesk-256.png"/></ItemGroup>
+ <ItemGroup><ProjectReference Include="../MiniDesk.Windows/MiniDesk.Windows.csproj"/></ItemGroup>
+ <ItemGroup><None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
+ <ItemGroup><Using Remove="System.Windows.Forms"/><Using Remove="System.Drawing"/></ItemGroup>
+</Project>

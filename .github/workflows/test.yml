@@ -1,0 +1,23 @@
+name: Test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: MiniDesk
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      # No GUI Child Session, RDP control or WTS acceptance claim on hosted runners.
+      - run: dotnet test MiniDesk.sln -c Release --filter 'Category!=WindowsInteractive' --logger trx --results-directory artifacts/ci-tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: MiniDesk-tests
+          path: MiniDesk/artifacts/ci-tests/
