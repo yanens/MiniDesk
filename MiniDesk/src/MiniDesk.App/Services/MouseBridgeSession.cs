@@ -19,7 +19,8 @@ public sealed record MouseBridgeOwner(
     Func<DesktopDisplayHost?> Surface,
     Func<bool> CanCapture,
     Func<bool> IsViewOnly,
-    Func<bool> FocusDesktop);
+    Func<bool> FocusDesktop,
+    Func<HotkeyGesture?> Hotkey);   // latest saved Settings › General shortcut; null = disabled
 
 /// <summary>
 /// One connection's 3D relative mouse bridge: foreground Raw Input → TCP → tools/mouse-receiver in the target session.
@@ -39,6 +40,7 @@ public sealed class MouseBridgeSession : IDisposable
     RelativeMouseClient? client;
     Window? observedWindow;
     bool starting,disposed;
+    HotkeyGesture? reportedConflict;
     public MouseBridgeSession(MouseBridgeOwner owner,FileLog log,UserDialogs dialogs)
     {
         this.owner=owner;this.log=log;this.dialogs=dialogs;
@@ -46,6 +48,10 @@ public sealed class MouseBridgeSession : IDisposable
     }
     public bool IsActive=>capture?.IsCapturing==true&&client?.IsConnected==true;
     public bool IsStarting=>starting;
+    /// <summary>The configured hotkey could not be registered (another program owns it).</summary>
+    public bool IsHotkeyConflict=>capture?.ArmFailed==true;
+    /// <summary>The configured toggle hotkey ("Alt+F12"), or "" when disabled.</summary>
+    public string HotkeyDisplay=>owner.Hotkey()?.Display??"";
     /// <summary>Raised on the UI thread whenever IsActive may have changed.</summary>
     public event Action? Changed;
     /// <summary>Short status for the connection's detail line (UI thread).</summary>
@@ -128,7 +134,7 @@ public sealed class MouseBridgeSession : IDisposable
         client.Disconnected+=OnClientDisconnected;
         // Keyboard stays on the RDP channel: give the remote input window focus before taking the mouse.
         owner.FocusDesktop();
-        _ = capture.Arm();   // Ctrl+Alt+G is optional: if another program owns it, the toolbar toggle still works
+        ArmHotkey();   // optional: if another program owns it (or it is disabled), the toolbar toggle still works
         if(!capture.StartCapture(surface.ViewportScreenBounds))
         {
             Stop("capture could not start");
@@ -136,7 +142,7 @@ public sealed class MouseBridgeSession : IDisposable
             return;
         }
         log.Write("Info",LogModule,$"[{owner.Name}] 3D mouse captured via {endpoint}");
-        Status?.Invoke(Text.T("MouseBridgeActiveHint"));
+        Status?.Invoke(HotkeyDisplay is {Length:>0} keys?Text.F("MouseBridgeActiveHint",keys):Text.T("MouseBridgeActiveHintNoHotkey"));
         Changed?.Invoke();
     }
     /// <summary>Fail-open release; idempotent and safe from any path.</summary>
@@ -170,7 +176,7 @@ public sealed class MouseBridgeSession : IDisposable
     }
     void OnToggleRequested()
     {
-        if(IsActive)Stop("Ctrl+Alt+G");
+        if(IsActive)Stop($"hotkey ({HotkeyDisplay})");
         else _ = StartAsync();
     }
     void OnCaptureLost(string reason)=>Stop(reason);
@@ -195,8 +201,44 @@ public sealed class MouseBridgeSession : IDisposable
             &&RawMouseCaptureControl.ForegroundWindow==hwnd;
     }
     /// <summary>
+    /// Registers the configured gesture (re-registers when it changed). A failure is logged and surfaced once per
+    /// gesture per arm cycle, never on every watchdog tick.
+    /// </summary>
+    void ArmHotkey()
+    {
+        if(capture==null)return;
+        var gesture=owner.Hotkey();
+        if(gesture==null)
+        {
+            bool had=capture.ArmFailed||reportedConflict!=null;
+            capture.ReleaseHotkey();reportedConflict=null;   // disabled: never touches an active capture
+            if(had)Changed?.Invoke();
+            return;
+        }
+        bool wasConflict=capture.ArmFailed;
+        if(capture.Arm(gesture)){if(wasConflict||reportedConflict!=null){reportedConflict=null;Changed?.Invoke();}return;}
+        if(!capture.ArmFailed||reportedConflict==gesture)return;
+        reportedConflict=gesture;
+        log.Write("Warning",LogModule,$"[{owner.Name}] 3D mouse hotkey {gesture.Display} could not be registered (Win32 {capture.LastArmError}); another app may own it");
+        Changed?.Invoke();
+    }
+    /// <summary>
+    /// Settings › General was saved: applies a changed shortcut at once. When this window is foreground-ready the new
+    /// gesture replaces the old one in place (an active capture is kept); otherwise the old one is simply removed.
+    /// </summary>
+    public void RefreshHotkey()
+    {
+        if(capture==null||disposed)return;
+        var gesture=owner.Hotkey();
+        if(capture.ArmedGesture==gesture&&!(gesture==null&&capture.ArmFailed))return;
+        reportedConflict=null;
+        if(owner.Profile().RelativeBridgeEnabled&&owner.CanCapture()&&!owner.IsViewOnly()&&ForegroundReady(out _))ArmHotkey();   // swaps in place; capture kept
+        else capture.ReleaseHotkey();   // not foreground: the watchdog arms the new gesture when this window is active again
+        Changed?.Invoke();
+    }
+    /// <summary>
     /// 250 ms watchdog (and the window Deactivated/StateChanged handlers, view-only and connection changes):
-    /// the Ctrl+Alt+G registration follows the active foreground connection with the bridge enabled and is
+    /// the toggle hotkey registration follows the active foreground connection with the bridge enabled and is
     /// removed the moment that stops being true; capture ends the moment any condition fails.
     /// </summary>
     public void Evaluate()
@@ -206,10 +248,10 @@ public sealed class MouseBridgeSession : IDisposable
         if(!owner.Profile().RelativeBridgeEnabled||!owner.CanCapture()||owner.IsViewOnly()||!ForegroundReady(out var surface))
         {
             if(capture.IsCapturing||client!=null)Stop("focus, visibility or connection changed");
-            if(capture.IsArmed)capture.Disarm();
+            if(capture.IsArmed||capture.ArmFailed){capture.Disarm();if(reportedConflict!=null){reportedConflict=null;Changed?.Invoke();}}
             return;
         }
-        if(!capture.IsArmed)capture.Arm();
+        if(!capture.IsArmed)ArmHotkey();
         if(capture.IsCapturing)
         {
             if(client?.IsConnected!=true){Stop("bridge not connected");return;}

@@ -1,0 +1,92 @@
+<Window x:Class="MiniDesk.App.Views.SettingsWindow" x:Name="Root" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:MiniDesk.App.Localization" Title="{l:Tr SettingsWindowTitle}" Icon="/MiniDesk.App;component/Assets/Icons/minidesk.ico" Width="780" Height="660" MinWidth="640" MinHeight="520" ResizeMode="CanResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource TextBrush}">
+ <Window.Resources>
+  <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Margin" Value="0,4,0,0"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></Style>
+  <Style x:Key="Card" TargetType="GroupBox" BasedOn="{StaticResource SettingsGroup}"><Setter Property="Margin" Value="0,0,0,12"/></Style>
+ </Window.Resources>
+ <DockPanel>
+  <!-- Sticky footer: Save / Close + status -->
+  <Border x:Name="Footer" DockPanel.Dock="Bottom" Background="{DynamicResource NavigationBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="16,10">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="SaveButton" Content="{l:Tr Save}" Command="{Binding Product.SaveCommand}" Style="{StaticResource PrimaryButton}" MinWidth="88"/>
+     <Button x:Name="CloseButton" Content="{l:Tr Close}" Click="Close_Click" MinWidth="88" Margin="0"/>
+    </StackPanel>
+    <TextBlock x:Name="StatusText" Text="{Binding Product.Status}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource MutedBrush}" MaxHeight="54" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
+  </Border>
+  <TabControl x:Name="SettingsTabs" Margin="16,12,16,0">
+   <!-- Tab 0: General -->
+   <TabItem x:Name="GeneralTab" Header="{l:Tr SettingsTabGeneral}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,12,4,4">
+     <GroupBox Header="{l:Tr Appearance}" Style="{StaticResource Card}">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <StackPanel><TextBlock Text="{l:Tr Theme}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding Product.ThemeOptions}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Product.Theme}" AutomationProperties.Name="{l:Tr Theme}"/></StackPanel>
+       <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr Language}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding Product.Languages}" SelectedItem="{Binding Product.Language}" AutomationProperties.Name="{l:Tr Language}"/></StackPanel>
+      </Grid>
+     </GroupBox>
+     <GroupBox Header="{l:Tr WindowBehavior}" Style="{StaticResource Card}">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <StackPanel><CheckBox Content="{l:Tr MinimizeTray}" IsChecked="{Binding Product.Settings.Window.MinimizeToTray}"/><CheckBox Content="{l:Tr RestorePosition}" IsChecked="{Binding Product.Settings.Window.RestoreLastPosition}"/></StackPanel>
+       <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr CloseBehavior}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding Product.CloseOptions}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Product.Settings.Window.CloseBehavior}" AutomationProperties.Name="{l:Tr CloseBehavior}"/></StackPanel>
+      </Grid>
+     </GroupBox>
+     <GroupBox Header="{l:Tr Startup}" Style="{StaticResource Card}">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <StackPanel><CheckBox Content="{l:Tr LaunchAtLogin}" IsChecked="{Binding Product.Settings.Startup.LaunchAtLogin}"/><CheckBox Content="{l:Tr StartMinimized}" IsChecked="{Binding Product.Settings.Startup.StartMinimized}"/></StackPanel>
+       <StackPanel Grid.Column="2"><CheckBox Content="{l:Tr AutoConnect}" IsChecked="{Binding Product.Settings.Startup.AutoConnect}"/></StackPanel>
+      </Grid>
+     </GroupBox>
+     <GroupBox x:Name="ShortcutsCard" Header="{l:Tr Shortcuts}" Style="{StaticResource Card}">
+      <StackPanel>
+       <TextBlock Text="{l:Tr MouseBridgeHotkeyLabel}" Style="{StaticResource FieldLabel}"/>
+       <DockPanel LastChildFill="True">
+        <Button x:Name="ClearHotkeyButton" DockPanel.Dock="Right" Content="{l:Tr HotkeyClear}" Command="{Binding Product.ClearMouseBridgeHotkeyCommand}" Style="{StaticResource SubtleButton}" Margin="6,0,0,0" ToolTip="{l:Tr HotkeyClearTooltip}"/>
+        <Button x:Name="ResetHotkeyButton" DockPanel.Dock="Right" Content="{l:Tr HotkeyDefault}" Command="{Binding Product.ResetMouseBridgeHotkeyCommand}" Margin="8,0,0,0"/>
+        <TextBox x:Name="MouseBridgeHotkeyBox" IsReadOnly="True" IsReadOnlyCaretVisible="False" Cursor="Hand" MaxWidth="260" HorizontalAlignment="Left" MinWidth="200"
+                 Text="{Binding Product.MouseBridgeHotkeyBoxText,Mode=OneWay}" ToolTip="{l:Tr HotkeyRecordTooltip}" AutomationProperties.Name="{l:Tr MouseBridgeHotkeyLabel}"
+                 InputMethod.IsInputMethodEnabled="False" PreviewKeyDown="HotkeyBox_PreviewKeyDown" GotKeyboardFocus="HotkeyBox_GotKeyboardFocus" LostKeyboardFocus="HotkeyBox_LostKeyboardFocus" PreviewMouseLeftButtonDown="HotkeyBox_PreviewMouseLeftButtonDown"/>
+       </DockPanel>
+       <TextBlock x:Name="HotkeyErrorText" Text="{Binding Product.HotkeyError}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding Product.HasHotkeyError,Converter={StaticResource BoolVisibility}}"/>
+       <TextBlock Text="{l:Tr MouseBridgeHotkeyHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+      </StackPanel>
+     </GroupBox>
+    </StackPanel></ScrollViewer>
+   </TabItem>
+   <!-- Tab 1: Logs & Diagnostics -->
+   <TabItem x:Name="LogsTab" Header="{l:Tr SettingsTabLogs}">
+    <Grid Margin="0,12,0,8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <GroupBox Header="{l:Tr Logs}" Style="{StaticResource Card}"><StackPanel>
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
+       <StackPanel><TextBlock Text="{l:Tr Sampling}" Style="{StaticResource FieldLabel}" TextTrimming="CharacterEllipsis"/><Slider Minimum="2" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding SamplingSeconds}" Margin="0,10,0,0" AutomationProperties.Name="{l:Tr Sampling}"/></StackPanel>
+       <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr LogLevel}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding MinimumLogLevels}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Product.Settings.Diagnostics.LogLevel}" AutomationProperties.Name="{l:Tr LogLevel}"/></StackPanel>
+       <StackPanel Grid.Column="4"><TextBlock Text="{l:Tr MaxLogs}" Style="{StaticResource FieldLabel}" TextTrimming="CharacterEllipsis"/><TextBox Text="{Binding Product.Settings.Diagnostics.MaxLogFiles}" AutomationProperties.Name="{l:Tr MaxLogs}"/></StackPanel>
+      </Grid>
+      <StackPanel Orientation="Horizontal"><Button Content="{l:Tr OpenLogs}" Command="{Binding OpenLogsCommand}"/><Button Content="{l:Tr ExportDiagnostics}" Command="{Binding Product.ExportCommand}" Margin="0"/></StackPanel>
+     </StackPanel></GroupBox>
+     <DockPanel Grid.Row="1" Margin="0,0,0,8">
+      <Button DockPanel.Dock="Right" Content="{l:Tr ClearDisplay}" Command="{Binding ClearLogsCommand}" Margin="0"/>
+      <ComboBox x:Name="LogLevelFilter" Width="120" ItemsSource="{Binding LogLevels}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding LogFilter}" Margin="0,0,8,0" AutomationProperties.Name="{l:Tr LogLevel}"/>
+      <TextBox x:Name="LogSearchBox" Text="{Binding LogSearch,UpdateSourceTrigger=PropertyChanged}" ToolTip="{l:Tr SearchLogs}" AutomationProperties.Name="{l:Tr SearchLogs}" Margin="0,4,8,8"/>
+     </DockPanel>
+     <DataGrid x:Name="LogGrid" Grid.Row="2" ItemsSource="{Binding LogView}" SelectedItem="{Binding SelectedLog}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"><DataGrid.Columns><DataGridTextColumn Header="{l:Tr Time}" Binding="{Binding Time,StringFormat=HH:mm:ss}" Width="80"/><DataGridTextColumn Header="{l:Tr Level}" Binding="{Binding Level}" Width="70"/><DataGridTextColumn Header="{l:Tr Module}" Binding="{Binding Module}" Width="110"/><DataGridTextColumn Header="{l:Tr Message}" Binding="{Binding Message}" Width="*"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn></DataGrid.Columns></DataGrid>
+     <DockPanel Grid.Row="3" Margin="0,8,0,0"><Button DockPanel.Dock="Right" Content="{l:Tr CopyError}" Command="{Binding CopyLogCommand}" VerticalAlignment="Top" Margin="8,0,0,0"/><TextBox x:Name="LogDetails" Text="{Binding SelectedLogDetails,Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Height="64" VerticalScrollBarVisibility="Auto" Margin="0" AutomationProperties.Name="{l:Tr ViewDetails}"/></DockPanel>
+    </Grid>
+   </TabItem>
+   <!-- Tab 2: Updates & About -->
+   <TabItem x:Name="AboutTab" Header="{l:Tr SettingsTabAbout}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,12,4,4">
+     <GroupBox Header="{l:Tr Updates}" Style="{StaticResource Card}"><StackPanel>
+      <TextBlock Text="{Binding Product.VersionText}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+      <TextBlock Text="{l:Tr Repository}" Style="{StaticResource FieldLabel}" TextWrapping="Wrap"/><TextBox Text="{Binding Product.Settings.Updates.Repository}" AutomationProperties.Name="{l:Tr Repository}"/>
+      <CheckBox Content="{l:Tr AutoUpdates}" IsChecked="{Binding Product.Settings.Updates.CheckAutomatically}"/>
+      <StackPanel Orientation="Horizontal" Margin="0,8,0,0"><Button Content="{l:Tr CheckUpdates}" Command="{Binding Product.CheckUpdatesCommand}"/><Button Content="{l:Tr DownloadPage}" Command="{Binding Product.OpenReleaseCommand}" Margin="0"/></StackPanel>
+     </StackPanel></GroupBox>
+     <GroupBox Header="{l:Tr Advanced}" Style="{StaticResource Card}"><StackPanel>
+      <TextBlock Text="{Binding SystemInfo}" TextWrapping="Wrap"/><TextBlock Text="{Binding HostResources}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <Button Content="{l:Tr CheckEnvironment}" Command="{Binding CheckCommand}" Margin="0,10,0,0" HorizontalAlignment="Left"/>
+     </StackPanel></GroupBox>
+    </StackPanel></ScrollViewer>
+   </TabItem>
+  </TabControl>
+ </DockPanel>
+</Window>

@@ -85,9 +85,20 @@ public sealed class GameAccountsViewModel : ObservableObject
     public async Task LoadAsync()
     {
         IsBusy=true;
-        try {all=await Task.Run(()=>host.Companion().ListAccountsAsync(null,host.Lifetime));loaded=true;Status="";}
+        GameAccountList? list=null;
+        try {list=await Task.Run(()=>host.Companion().ListAccountsAsync(null,host.Lifetime));}
         catch(Exception e) when(CompanionText.IsExpected(e)){Status=CompanionText.Explain(e);}
-        finally {IsBusy=false;Fill();AccountsChanged?.Invoke();}
+        finally
+        {
+            IsBusy=false;
+            if(list!=null)Apply(list);else{Fill();AccountsChanged?.Invoke();}
+        }
+    }
+    /// <summary>Shows a freshly loaded list (every game) and tells the task editor (AccountsChanged → picker labels updated in place).</summary>
+    public void Apply(GameAccountList list)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        all=list;loaded=true;Status="";Fill();AccountsChanged?.Invoke();
     }
     void Fill()
     {

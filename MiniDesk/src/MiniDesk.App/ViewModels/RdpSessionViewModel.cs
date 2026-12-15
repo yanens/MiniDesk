@@ -24,11 +24,11 @@ public sealed class RemoteKeyOption(RemoteKeyCombo combo,string key) : Observabl
     public void Refresh()=>Raise(nameof(Name));
 }
 /// <summary>Main-window services a session needs; supplied by MainWindow.</summary>
-public sealed record WorkbenchContext(Window Main,Grid EmbeddedSurface,WindowFullscreen MainFullscreen,FileLog Log,UserDialogs Dialogs);
+public sealed record WorkbenchContext(Window Main,FileLog Log,UserDialogs Dialogs);
 
 /// <summary>
-/// One open RDP connection (tab or detached window). Owns its pooled SessionManager/controller, its own
-/// DesktopDisplayHost and timers; operations here never touch any other connection.
+/// One open RDP connection, always shown in its own standalone (unowned) DesktopWindow. Owns its pooled
+/// SessionManager/controller, its own DesktopDisplayHost and timers; operations here never touch any other connection.
 /// </summary>
 public sealed class RdpSessionViewModel : ObservableObject
 {
@@ -44,9 +44,10 @@ public sealed class RdpSessionViewModel : ObservableObject
     DesktopDisplayHost? surface;
     DesktopWindow? window;
     WindowFullscreen? windowFullscreen;
+    WindowState restoreState=WindowState.Normal;
     PixelSize viewport;
     string scaleMode,details=Text.T("Ready");
-    bool busy,selected,relativeMouse,transportConnected,closed,fullscreenApplied;
+    bool busy,relativeMouse,transportConnected,closed,fullscreenApplied;
     Exception? lastError;
     public RdpSessionViewModel(PooledSession<RdpSessionController> entry,WorkbenchContext context)
     {
@@ -55,14 +56,12 @@ public sealed class RdpSessionViewModel : ObservableObject
         ConnectCommand=Command(()=>ConnectAsync(false),()=>!IsConnected&&!IsWorking);
         ReconnectCommand=Command(()=>ConnectAsync(true));
         DisconnectCommand=Command(DisconnectAsync,()=>IsConnected);
-        PopoutCommand=Command(()=>MoveAsync(DesktopLocation.Detached),()=>!IsDetached&&!entry.Presentation.Moving);
-        ReturnCommand=Command(()=>MoveAsync(DesktopLocation.Embedded),()=>IsDetached&&!entry.Presentation.Moving);
         CloseCommand=Command(()=>{CloseRequested?.Invoke(this);return Task.CompletedTask;});
         FullscreenCommand=new(()=>{ToggleFullscreen();return Task.CompletedTask;});
         ToggleViewOnlyCommand=new(()=>{IsViewOnly=!IsViewOnly;return Task.CompletedTask;});
-        ShowWindowCommand=new(()=>{ShowDetachedWindow();return Task.CompletedTask;},()=>IsDetached);
-        bridge=new(new MouseBridgeOwner(entry.Profile.Name,()=>BridgeProfile,()=>IsDetached?window:context.Main,()=>surface,
-            ()=>!closed&&IsConnected&&(IsDetached||selected)&&!entry.Presentation.Moving,()=>IsViewOnly,()=>surface?.FocusDesktop()==true),context.Log,context.Dialogs);
+        ShowWindowCommand=new(()=>{ShowWindow();return Task.CompletedTask;},()=>!closed);
+        bridge=new(new MouseBridgeOwner(entry.Profile.Name,()=>BridgeProfile,()=>window,()=>surface,
+            ()=>!closed&&IsConnected&&window!=null,()=>IsViewOnly,()=>surface?.FocusDesktop()==true,()=>Hotkey),context.Log,context.Dialogs);
         // Not wrapped in Guard: the bridge must not mark the connection busy (CanCapture would then refuse).
         ToggleMouseBridgeCommand=new(()=>bridge.ToggleAsync(),()=>!closed&&IsConnected&&IsMouseBridgeAvailable&&!bridge.IsStarting);
         SendRemoteKeysCommand=new(SendRemoteKeysAsync,_=>CanSendRemoteKeys);
@@ -70,8 +69,9 @@ public sealed class RdpSessionViewModel : ObservableObject
         entry.Manager.StateChanged+=OnState;
         Controller.TransportConnected+=OnTransportConnected;Controller.ActualSizeChanged+=OnActualSize;Controller.MouseInputModeChanged+=OnMouseInputMode;Controller.FocusReleased+=OnFocusReleased;
         resizeTimer.Tick+=OnResizeDue;confirmationTimer.Tick+=OnConfirmationTimeout;
-        context.MainFullscreen.Changed+=OnFullscreenChanged;
-        Mount(context.EmbeddedSurface);
+        // Phase 6D: there is no embedded workbench; the presentation state is committed once as a standalone window.
+        if(entry.Presentation.Location!=DesktopLocation.Detached&&entry.Presentation.Begin(DesktopLocation.Detached))entry.Presentation.Commit(DesktopLocation.Detached);
+        OpenWindow();
     }
     RdpSessionController Controller=>entry.Backend;
     public string Id=>entry.Id;
@@ -84,9 +84,22 @@ public sealed class RdpSessionViewModel : ObservableObject
     public bool IsMouseBridgeAvailable=>BridgeProfile.RelativeBridgeEnabled;
     public bool IsMouseBridgeActive=>bridge.IsActive;
     public AsyncCommand ToggleMouseBridgeCommand {get;}
-    /// <summary>Fail-open release requested from outside (sidebar page switch, main window closing).</summary>
+    /// <summary>Fail-open release requested from outside (main window closing, system power events).</summary>
     public void ReleaseMouseBridge(string reason)=>bridge.Stop(reason);
-    void OnBridgeChanged(){Raise(nameof(IsMouseBridgeActive));Raise(nameof(DisplayMetrics));ToggleMouseBridgeCommand.Refresh();}
+    void OnBridgeChanged(){Raise(nameof(IsMouseBridgeActive));Raise(nameof(DisplayMetrics));RaiseHotkeyTexts();ToggleMouseBridgeCommand.Refresh();}
+    /// <summary>Latest saved Settings › General 3D mouse shortcut (null = disabled). Without a lookup: the default Alt+F12.</summary>
+    public Func<HotkeyGesture?>? HotkeyLookup {get;set;}
+    HotkeyGesture? Hotkey=>HotkeyLookup is {} lookup?lookup():HotkeyGesture.Default;
+    /// <summary>Toolbar label: "3D Mouse (Alt+F12)", or "3D Mouse" when the shortcut is disabled.</summary>
+    public string MouseBridgeButtonText=>MouseBridgeButtonLabel(Hotkey);
+    /// <summary>Tooltip with the current shortcut, plus a warning when another program owns it.</summary>
+    public string MouseBridgeTooltipText=>MouseBridgeTooltip(Hotkey,bridge.IsHotkeyConflict);
+    public static string MouseBridgeButtonLabel(HotkeyGesture? hotkey)=>hotkey==null?Text.T("MouseBridgeToggle"):$"{Text.T("MouseBridgeToggle")} ({hotkey.Display})";
+    public static string MouseBridgeTooltip(HotkeyGesture? hotkey,bool conflict)=>hotkey==null?Text.T("MouseBridgeTooltipNoHotkey")
+        :Text.F("MouseBridgeTooltip",hotkey.Display)+(conflict?Environment.NewLine+Text.F("MouseBridgeHotkeyConflict",hotkey.Display):"");
+    /// <summary>Settings saved: re-register the (possibly changed) shortcut and refresh the toolbar.</summary>
+    public void RefreshHotkey(){if(closed)return;bridge.RefreshHotkey();RaiseHotkeyTexts();}
+    void RaiseHotkeyTexts(){Raise(nameof(MouseBridgeButtonText));Raise(nameof(MouseBridgeTooltipText));}
     void OnBridgeStatus(string message)=>Details=message;
     public string Endpoint=>Profile.Endpoint;
     /// <summary>Toolbar "Remote keys" entries (shared; refreshed on language change).</summary>
@@ -127,16 +140,10 @@ public sealed class RdpSessionViewModel : ObservableObject
     public bool IsWorking=>State is SessionState.Checking or SessionState.Initializing or SessionState.Connecting or SessionState.Disconnecting or SessionState.LoggingOff;
     /// <summary>connected | working | failed | idle — drives the status dot.</summary>
     public string StatusKind=>IsConnected?"connected":IsWorking?"working":State==SessionState.Failed?"failed":"idle";
-    public bool IsDetached=>entry.Presentation.Location==DesktopLocation.Detached;
-    public bool IsFullscreen=>IsDetached?windowFullscreen?.IsFullscreen==true:selected&&context.MainFullscreen.IsFullscreen;
+    public bool IsFullscreen=>windowFullscreen?.IsFullscreen==true;
     public bool DesktopHasKeyboardFocus=>surface?.DesktopHasKeyboardFocus==true;
     public string Details {get=>details;private set=>Set(ref details,value);}
     public string ConnectedTime=>Controller.ConnectedAt is {} at?(DateTimeOffset.Now-at).ToString(@"hh\:mm\:ss"):"--";
-    public bool IsSelected
-    {
-        get=>selected;
-        set{if(selected==value)return;selected=value;if(!value)bridge.Stop("tab switch");Raise();UpdateSurfaceVisibility();if(value&&IsConnected&&!IsDetached)ScheduleFocus();}
-    }
     public bool IsViewOnly
     {
         get=>entry.ViewOnly;
@@ -172,10 +179,9 @@ public sealed class RdpSessionViewModel : ObservableObject
         }
     }
     public AsyncCommand ConnectCommand {get;}public AsyncCommand ReconnectCommand {get;}public AsyncCommand DisconnectCommand {get;}
-    public AsyncCommand PopoutCommand {get;}public AsyncCommand ReturnCommand {get;}public AsyncCommand CloseCommand {get;}
+    public AsyncCommand CloseCommand {get;}
     public AsyncCommand FullscreenCommand {get;}public AsyncCommand ToggleViewOnlyCommand {get;}public AsyncCommand ShowWindowCommand {get;}
     public event Action<RdpSessionViewModel>? CloseRequested;
-    public event Action<RdpSessionViewModel>? ActivationRequested;
     public event Action<RdpSessionViewModel>? StatusChanged;
     public event Action<RdpSessionViewModel,DesktopWindowPlacement>? PlacementChanged;
     string LogModule=>$"RDP/{Name}";
@@ -186,12 +192,12 @@ public sealed class RdpSessionViewModel : ObservableObject
         catch(Exception e){lastError=e;Details=Text.Error(e);context.Log.Write("Error",LogModule,e.Message,e.HResult);}
         finally{busy=false;Refresh();}
     }
-    /// <summary>First connect after the tab is shown; waits for layout so the HWND host exists.</summary>
+    /// <summary>First connect after the window is shown; waits for layout so the HWND host exists.</summary>
     public Task StartAsync()=>Guard(async()=>{await Dispatcher.Yield(DispatcherPriority.Loaded);await ConnectAsync(false);});
     async Task ConnectAsync(bool reconnect)
     {
         entry.Resolution.Reset();confirmationTimer.Stop();entry.Resize.Clear();transportConnected=false;
-        // Apply settings edited since the tab opened (keyboard hook mode, Windows key, audio, ...) on this connect.
+        // Apply settings edited since the window opened (keyboard hook mode, Windows key, audio, ...) on this connect.
         if(ProfileLookup?.Invoke(Id) is {} saved)
         {
             try {Controller.QueueProfile(ConnectionStore.Snapshot(saved));}
@@ -209,7 +215,7 @@ public sealed class RdpSessionViewModel : ObservableObject
             if(surface!=null)UpdateViewport(surface.Viewport);
             QueueDynamic();
             if(Profile.PreferFullscreen&&!fullscreenApplied&&!IsFullscreen){fullscreenApplied=true;ToggleFullscreen();}
-            if(IsSelected||IsDetached)ScheduleFocus();
+            ScheduleFocus();
             // One diagnostic line after the post-login focus attempt has run.
             _ = dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,()=>{if(!closed&&IsConnected&&!Controller.Host.IsDisposed)Controller.Host.LogKeyboardFocus("login");});
         }
@@ -220,14 +226,13 @@ public sealed class RdpSessionViewModel : ObservableObject
     {
         if(closed)return new(true,"Closed");
         closed=true;bridge.Stop("connection closed");lifetime.Cancel();resizeTimer.Stop();confirmationTimer.Stop();Refresh();
-        if(IsFullscreen&&!IsDetached)context.MainFullscreen.Exit();
         SessionResult result;
         try {result=IsConnected||IsWorking?await entry.Manager.DisconnectAsync(CancellationToken.None):new(true,"Not connected");}
         catch(Exception e){result=new(false,e.Message,e.HResult);}
         SavePlacement();
         Unhook();
         Unmount();bridge.Dispose();
-        if(window!=null){window.CloseOwnedDisplay();window=null;windowFullscreen=null;}
+        CloseWindow();
         pool.Release(entry);
         context.Log.Write("Info",LogModule,$"Connection closed (disconnect only): {result.Message}");
         return result;
@@ -236,13 +241,13 @@ public sealed class RdpSessionViewModel : ObservableObject
     {
         entry.Manager.StateChanged-=OnState;bridge.Changed-=OnBridgeChanged;bridge.Status-=OnBridgeStatus;
         Controller.TransportConnected-=OnTransportConnected;Controller.ActualSizeChanged-=OnActualSize;Controller.MouseInputModeChanged-=OnMouseInputMode;Controller.FocusReleased-=OnFocusReleased;
-        resizeTimer.Tick-=OnResizeDue;confirmationTimer.Tick-=OnConfirmationTimeout;context.MainFullscreen.Changed-=OnFullscreenChanged;
+        resizeTimer.Tick-=OnResizeDue;confirmationTimer.Tick-=OnConfirmationTimeout;
     }
     void Show(SessionResult result){Details=result.Success?Text.T("Done"):Text.F("OperationFailed",result.Message)+(result.ErrorCode.HasValue?$" Error={result.ErrorCode}":"");}
     void Mount(Grid parent)
     {
         surface=new(Controller.Host);surface.ViewportChanged+=UpdateViewport;surface.SetViewOnly(IsViewOnly);bridge.Attach(surface);
-        parent.Children.Add(surface);UpdateSurfaceVisibility();ApplyDisplay();
+        parent.Children.Add(surface);ApplyDisplay();
     }
     void Unmount()
     {
@@ -250,79 +255,48 @@ public sealed class RdpSessionViewModel : ObservableObject
         if(surface.Parent is Grid grid)grid.Children.Remove(surface);
         surface.ReleaseRdp();surface=null;
     }
-    void UpdateSurfaceVisibility()
+    /// <summary>Creates this connection's standalone window (Owner = null, own taskbar entry), restores its saved placement and mounts the display.</summary>
+    void OpenWindow()
     {
-        // Hidden tabs keep their connection; only the WPF/HWND visibility changes.
-        if(surface!=null)surface.Visibility=IsDetached||selected?Visibility.Visible:Visibility.Collapsed;
-    }
-    /// <summary>Plan B: disconnect → 1 s grace → rebuild this connection's own AxHost → mount → single reconnect.</summary>
-    async Task MoveAsync(DesktopLocation target)
-    {
-        if(IsConnected&&!context.Dialogs.Confirm(Text.T("ConfirmDisplayMove")))return;
-        bridge.Stop("display move");
-        if(!entry.Presentation.Begin(target))return;
-        bool connected=IsConnected;
-        entry.Resolution.Reset();confirmationTimer.Stop();entry.Resize.Clear();transportConnected=false;Details=Text.T("DisplayReconnecting");
-        try
+        window=new DesktopWindow{DataContext=this,Language=context.Main.Language};
+        windowFullscreen=new(window);windowFullscreen.Changed+=OnFullscreenChanged;
+        window.CloseRequested+=OnWindowCloseRequested;window.FocusDesktopRequested+=FocusFromWindow;window.StateChanged+=OnWindowStateChanged;window.RemoteHasKeyboardFocus=()=>DesktopHasKeyboardFocus;
+        var placement=Profile.Window;window.Width=placement.Width;window.Height=placement.Height;
+        if(placement.Left is {} left&&placement.Top is {} top)
         {
-            if(connected)
-            {
-                var result=await entry.Manager.DisconnectAsync(lifetime.Token);
-                if(!result.Success)throw new InvalidOperationException(result.Message);
-                // OnDisconnected precedes client teardown on the tested machine. One grace period, one reconnect; never a retry loop.
-                await Task.Delay(TimeSpan.FromSeconds(1),lifetime.Token);
-            }
-            if(IsFullscreen)(IsDetached?windowFullscreen:context.MainFullscreen)?.Exit();
-            Unmount();Controller.ReplaceDisplayHost(new RdpActiveXHost());
-            if(target==DesktopLocation.Detached)
-            {
-                window=new DesktopWindow{DataContext=this,Language=context.Main.Language};
-                windowFullscreen=new(window);windowFullscreen.Changed+=OnFullscreenChanged;
-                window.ReturnRequested+=OnWindowReturnRequested;window.FocusDesktopRequested+=FocusFromWindow;window.RemoteHasKeyboardFocus=()=>DesktopHasKeyboardFocus;
-                var placement=Profile.Window;window.Width=placement.Width;window.Height=placement.Height;
-                if(placement.Left is {} left&&placement.Top is {} top)
-                {window.Left=Math.Clamp(left,SystemParameters.VirtualScreenLeft,SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth-160);window.Top=Math.Clamp(top,SystemParameters.VirtualScreenTop,SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight-100);}
-                entry.Presentation.Commit(target);
-                Mount(window.Surface);window.Show();
-            }
-            else
-            {
-                SavePlacement();CloseWindow();
-                entry.Presentation.Commit(target);
-                Mount(context.EmbeddedSurface);ActivationRequested?.Invoke(this);
-            }
-            Raise(nameof(IsDetached));Raise(nameof(IsFullscreen));Refresh();
-            await Dispatcher.Yield(DispatcherPriority.Loaded);
-            if(connected)
-            {
-                var result=await entry.Manager.ConnectAsync(lifetime.Token);
-                if(!result.Success)throw new InvalidOperationException(result.Message);
-                ScheduleFocus();
-            }
-            Details=Text.T("Done");ApplyDisplay();if(surface!=null)UpdateViewport(surface.Viewport);QueueDynamic();
-            context.Log.Write("Info",LogModule,$"Display location={target}; reconnect={connected}");
+            window.WindowStartupLocation=WindowStartupLocation.Manual;
+            window.Left=Math.Clamp(left,SystemParameters.VirtualScreenLeft,SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth-160);
+            window.Top=Math.Clamp(top,SystemParameters.VirtualScreenTop,SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight-100);
         }
-        catch
-        {
-            entry.Presentation.Abort();
-            // Leave exactly one usable owner: fall back to the main-window tab.
-            if(surface?.Parent is not Grid)
-            {
-                Unmount();CloseWindow();
-                if(entry.Presentation.Location!=DesktopLocation.Embedded&&entry.Presentation.Begin(DesktopLocation.Embedded))entry.Presentation.Commit(DesktopLocation.Embedded);
-                Mount(context.EmbeddedSurface);
-            }
-            Raise(nameof(IsDetached));Refresh();throw;
-        }
+        else window.WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        Mount(window.Surface);window.Show();
     }
     void CloseWindow()
     {
         if(window==null)return;
-        window.ReturnRequested-=OnWindowReturnRequested;window.FocusDesktopRequested-=FocusFromWindow;
+        window.CloseRequested-=OnWindowCloseRequested;window.FocusDesktopRequested-=FocusFromWindow;window.StateChanged-=OnWindowStateChanged;
         if(windowFullscreen!=null)windowFullscreen.Changed-=OnFullscreenChanged;
         window.CloseOwnedDisplay();window=null;windowFullscreen=null;
     }
-    void OnWindowReturnRequested(){if(ReturnCommand.CanExecute(null))ReturnCommand.Execute(null);}
+    /// <summary>The window's X: MainViewModel asks (when connected) to minimize and keep running, or to disconnect (never sign out).</summary>
+    void OnWindowCloseRequested(){if(!closed)CloseRequested?.Invoke(this);}
+    /// <summary>Minimized: the 3D mouse capture is released fail-open (it can never stay armed in the background).</summary>
+    void OnWindowStateChanged(object? sender,EventArgs e)
+    {
+        if(window==null)return;
+        if(window.WindowState==WindowState.Minimized)bridge.Stop("window minimized");
+        else restoreState=window.WindowState;
+    }
+    /// <summary>"Minimize (keep running)": leaves fullscreen, releases the 3D mouse and minimizes; the connection stays open,
+    /// so the remote desktop keeps rendering for background tasks (with RemoteDesktop_SuppressWhenMinimized = 2 on this PC).</summary>
+    public void MinimizeWindow()
+    {
+        if(window==null||closed)return;
+        if(IsFullscreen)windowFullscreen?.Exit();
+        bridge.Stop("window minimized");
+        window.WindowState=WindowState.Minimized;
+        context.Log.Write("Info",LogModule,"Window minimized; connection kept open");
+    }
     /// <summary>Connected, or showing the remote Windows logon screen after TransportConnected.</summary>
     bool CanInteract=>IsConnected||(transportConnected&&State==SessionState.Connecting);
     void FocusFromWindow(){if(CanInteract)surface?.FocusDesktop();}
@@ -334,29 +308,28 @@ public sealed class RdpSessionViewModel : ObservableObject
         var placement=new DesktopWindowPlacement{Left=bounds.Left,Top=bounds.Top,Width=Math.Clamp(bounds.Width,800,10000),Height=Math.Clamp(bounds.Height,520,10000)};
         Profile.Window=placement;PlacementChanged?.Invoke(this,placement);
     }
-    public void ShowDetachedWindow()
+    /// <summary>Brings this connection's window to the front (restoring it when minimized).</summary>
+    public void ShowWindow()
     {
-        if(window==null){ActivationRequested?.Invoke(this);return;}
-        window.Show();if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;window.Activate();
+        if(window==null||closed)return;
+        window.Show();if(window.WindowState==WindowState.Minimized)window.WindowState=restoreState;window.Activate();
         if(IsConnected)ScheduleFocus();
     }
     public void ToggleFullscreen()
     {
         if(closed)return;
-        if(IsDetached)windowFullscreen?.Toggle();
-        else{ActivationRequested?.Invoke(this);context.MainFullscreen.Toggle();}
+        windowFullscreen?.Toggle();
         if(IsConnected)ScheduleFocus();
     }
     void OnFullscreenChanged(){Raise(nameof(IsFullscreen));}
     public void ScheduleFocus()
     {
-        var host=IsDetached?(Window?)window:context.Main;
+        var host=window;
         if(host==null||closed||IsViewOnly)return;
-        host.Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{if(host.IsActive&&CanInteract&&(IsDetached||selected))surface?.FocusDesktop();});
+        host.Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{if(host.IsActive&&CanInteract)surface?.FocusDesktop();});
     }
     public bool FocusDesktop()=>!closed&&surface?.FocusDesktop()==true;
-    void OnFocusReleased(int direction)=>dispatcher.BeginInvoke(()=>{bridge.Stop("Ctrl+Alt+Left/Right (FocusReleased)");if(IsDetached)window?.FocusToolbar();else FocusReleased?.Invoke(this);});
-    public event Action<RdpSessionViewModel>? FocusReleased;
+    void OnFocusReleased(int direction)=>dispatcher.BeginInvoke(()=>{bridge.Stop("Ctrl+Alt+Left/Right (FocusReleased)");window?.FocusToolbar();});
     void OnState(SessionState state)
     {
         if(state is not (SessionState.Connecting or SessionState.Connected))transportConnected=false;
@@ -367,7 +340,7 @@ public sealed class RdpSessionViewModel : ObservableObject
     {
         if(closed||State!=SessionState.Connecting)return;
         transportConnected=true;ApplyDisplay();
-        if(IsSelected||IsDetached)ScheduleFocus();
+        ScheduleFocus();
     });
     void OnActualSize(int width,int height)
     {entry.Resolution.Confirm(new(width,height));confirmationTimer.Stop();dispatcher.BeginInvoke(()=>{ApplyDisplay();QueueDynamic();});}
@@ -403,8 +376,8 @@ public sealed class RdpSessionViewModel : ObservableObject
     {confirmationTimer.Stop();if(entry.Resolution.Expire(clock.Elapsed)){Details=Text.T("DynamicReconnect");context.Log.Write("Warning",LogModule,"Remote size confirmation timed out; no automatic reconnect");Raise(nameof(DisplayMetrics));}}
     public void Refresh()
     {
-        foreach(string name in new[]{nameof(State),nameof(StateLabel),nameof(IsConnected),nameof(IsWorking),nameof(StatusKind),nameof(IsDetached),nameof(IsFullscreen),nameof(ConnectedTime),nameof(IsViewOnly),nameof(IsMouseBridgeAvailable),nameof(IsMouseBridgeActive),nameof(CanSendRemoteKeys)})Raise(name);
+        foreach(string name in new[]{nameof(State),nameof(StateLabel),nameof(IsConnected),nameof(IsWorking),nameof(StatusKind),nameof(IsFullscreen),nameof(ConnectedTime),nameof(IsViewOnly),nameof(IsMouseBridgeAvailable),nameof(IsMouseBridgeActive),nameof(CanSendRemoteKeys)})Raise(name);
         foreach(var command in commands)command.Refresh();ShowWindowCommand.Refresh();ToggleMouseBridgeCommand.Refresh();SendRemoteKeysCommand.Refresh();
     }
-    public void OnLanguage(){Raise(nameof(StateLabel));Raise(nameof(DisplayMetrics));Details=lastError==null?(IsConnected?Text.T("Done"):Text.T("Ready")):Text.Error(lastError);ApplyDisplay();window?.SetCurrentValue(FrameworkElement.LanguageProperty,context.Main.Language);}
+    public void OnLanguage(){Raise(nameof(StateLabel));Raise(nameof(DisplayMetrics));RaiseHotkeyTexts();Details=lastError==null?(IsConnected?Text.T("Done"):Text.T("Ready")):Text.Error(lastError);ApplyDisplay();window?.SetCurrentValue(FrameworkElement.LanguageProperty,context.Main.Language);}
 }

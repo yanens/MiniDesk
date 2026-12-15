@@ -21,7 +21,7 @@ public sealed class AppearanceService : IDisposable
         palette=new(){Source=new Uri($"pack://application:,,,/MiniDesk.App;component/Themes/Colors.{(dark?"Dark":"Light")}.xaml",UriKind.Absolute)};
         if(SystemParameters.HighContrast)
         {
-            foreach(string name in new[]{"AppBackground","NavigationBrush","SurfaceBrush","SecondarySurfaceBrush"})palette[name]=SystemColors.WindowBrush;
+            foreach(string name in new[]{"AppBackground","NavigationBrush","SurfaceBrush","SecondarySurfaceBrush","SuccessBadgeBrush","AccentBadgeBrush","ErrorBadgeBrush","NeutralBadgeBrush"})palette[name]=SystemColors.WindowBrush;
             foreach(string name in new[]{"TextBrush","MutedBrush","BorderBrush","SuccessBrush","ErrorBrush"})palette[name]=SystemColors.WindowTextBrush;
             palette["AccentBrush"]=SystemColors.HighlightBrush;palette["AccentHoverBrush"]=SystemColors.HighlightBrush;palette["AccentTextBrush"]=SystemColors.HighlightTextBrush;palette["SelectionBrush"]=SystemColors.ControlBrush;
         }

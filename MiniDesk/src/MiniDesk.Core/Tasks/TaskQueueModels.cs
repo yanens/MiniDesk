@@ -104,12 +104,17 @@ public static class TaskTemplates
     {
         BetterGi=>"原神 (BetterGI)",March7th=>"崩坏：星穹铁道 (三月七小助手)",ZzzOneDragon=>"绝区零 (一条龙 · 国际服)",MaaPetit=>"星布谷地 (maapetit)",_=>"自定义脚本"
     };
-    /// <summary>Launch defaults only (no id, name, folder or account). All four tools end their own process when their
-    /// daily run is done, so completion is process_exit; the game is then closed by StopGameAfterRun.</summary>
+    /// <summary>Line BetterGI prints when the One-Dragon run (all configuration groups) has finished.</summary>
+    public const string BetterGiDonePattern="一条龙和配置组任务结束";
+    /// <summary>Launch defaults only (no id, name, folder or account). March7th, ZZZ One-Dragon and maapetit end their own
+    /// process when the daily run is done (process_exit); BetterGI is followed by its end line (log_pattern). The game is then
+    /// closed by StopGameAfterRun.</summary>
     public static TaskQueueItem Defaults(string tool)=>tool switch
     {
-        // startOneDragon runs the active One-Dragon profile. BetterGI exits only if that profile's "完成后操作" says so.
-        BetterGi=>new TaskQueueItem{ToolType=BetterGi,GameId="genshin_cn",Executable="BetterGI.exe",Args=["startOneDragon"],GameProcessNames=["YuanShen.exe"],ConfigPath="User/config.json",TimeoutMinutes=90,CooldownSeconds=30,StopGameAfterRun=true},
+        // startOneDragon runs the active One-Dragon profile. BetterGI exits only if that profile's "完成后操作" says so, so the
+        // step ends when its output prints the One-Dragon end line (stdout/stderr; no log file needed).
+        BetterGi=>new TaskQueueItem{ToolType=BetterGi,GameId="genshin_cn",Executable="BetterGI.exe",Args=["startOneDragon"],CompletionMode=TaskCompletionMode.LogPattern,CompletionPattern=BetterGiDonePattern,CompletionLogPath="",
+            GameProcessNames=["YuanShen.exe"],ConfigPath="User/config.json",TimeoutMinutes=90,CooldownSeconds=30,StopGameAfterRun=true},
         March7th=>new TaskQueueItem{ToolType=March7th,GameId="hsr_cn",Executable="March7th Assistant.exe",Args=["main","--non-interactive","--after-finish","Exit"],GameProcessNames=["StarRail.exe"],ConfigPath="userdata/config.yaml",TimeoutMinutes=90,CooldownSeconds=30,StopGameAfterRun=true},
         // The runtime launcher starts the bundled Python tool and exits; the companion runner follows the tool in its Job Object.
         ZzzOneDragon=>new TaskQueueItem{ToolType=ZzzOneDragon,GameId="zzz_os",Executable="OneDragon-RuntimeLauncher.exe",Args=["--onedragon","--close-game"],GameProcessNames=["ZenlessZoneZero.exe"],ConfigPath="config/01/one_dragon/_group.yml",TimeoutMinutes=90,CooldownSeconds=30,StopGameAfterRun=true},

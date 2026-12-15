@@ -1,0 +1,84 @@
+<Window x:Class="MiniDesk.App.Views.ConnectionEditorWindow" x:Name="Root" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:MiniDesk.App.Localization" Title="MiniDesk" Icon="/MiniDesk.App;component/Assets/Icons/minidesk.ico" Width="640" Height="660" MinWidth="540" MinHeight="500" ResizeMode="CanResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource TextBrush}">
+ <Window.Resources>
+  <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Margin" Value="0,4,0,0"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></Style>
+  <Style x:Key="Card" TargetType="GroupBox" BasedOn="{StaticResource SettingsGroup}"><Setter Property="Margin" Value="0,0,0,12"/></Style>
+ </Window.Resources>
+ <DockPanel>
+  <!-- Sticky footer: Save / Cancel + inline validation and status -->
+  <Border x:Name="Footer" DockPanel.Dock="Bottom" Background="{DynamicResource NavigationBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="16,10">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="SaveButton" Content="{l:Tr Save}" Style="{StaticResource PrimaryButton}" Click="Save_Click" MinWidth="88"/>
+     <Button x:Name="CancelButton" Content="{l:Tr Cancel}" Click="Cancel_Click" MinWidth="88" Margin="0"/>
+    </StackPanel>
+    <TextBlock x:Name="StatusText" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource MutedBrush}" MaxHeight="54" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
+  </Border>
+  <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <StackPanel Margin="16,16,16,4">
+    <GroupBox x:Name="GeneralCard" Header="{l:Tr GeneralEndpointSection}" Style="{StaticResource Card}"><StackPanel>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr Name}" Style="{StaticResource FieldLabel}"/><TextBox x:Name="NameBox" Text="{Binding Draft.Name}" MaxLength="80" AutomationProperties.Name="{l:Tr Name}"/></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr Group}" Style="{StaticResource FieldLabel}"/><ComboBox IsEditable="True" ItemsSource="{Binding Groups}" Text="{Binding Draft.Group}" AutomationProperties.Name="{l:Tr Group}"/></StackPanel>
+     </Grid>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr Host}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Host,UpdateSourceTrigger=PropertyChanged}" MaxLength="255" AutomationProperties.Name="{l:Tr Host}"/></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr Port}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.Port,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr Port}"/></StackPanel>
+     </Grid>
+     <Border Visibility="{Binding ShowLoopbackHint,Converter={StaticResource BoolVisibility}}" Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,4,0,0"><DockPanel><Path DockPanel.Dock="Left" Data="{StaticResource IconAlert}" Style="{StaticResource Glyph}" Margin="0,0,8,0" VerticalAlignment="Top"/><TextBlock Text="{l:Tr LoopbackWarning}" TextWrapping="Wrap"/></DockPanel></Border>
+    </StackPanel></GroupBox>
+    <GroupBox x:Name="CredentialsCard" Header="{l:Tr CredentialsSection}" Style="{StaticResource Card}"><StackPanel>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr Username}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.Username}" MaxLength="256" AutomationProperties.Name="{l:Tr Username}"/></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr Domain}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.Domain}" MaxLength="256" AutomationProperties.Name="{l:Tr Domain}"/></StackPanel>
+     </Grid>
+     <DockPanel Margin="0,4,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="{l:Tr SetPassword}" Command="{Binding SetPasswordCommand}"/><Button Content="{l:Tr ClearPassword}" Command="{Binding ClearPasswordCommand}" Style="{StaticResource DestructiveButton}" Margin="0"/></StackPanel>
+      <TextBlock Text="{Binding PasswordState}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     </DockPanel>
+     <TextBlock Text="{l:Tr CredentialHelp}" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+    </StackPanel></GroupBox>
+    <GroupBox x:Name="DisplayCard" Header="{l:Tr DisplaySection}" Style="{StaticResource Card}"><StackPanel>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr ResolutionHelp}" Style="{StaticResource FieldLabel}" TextTrimming="CharacterEllipsis"/>
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <TextBox Text="{Binding Draft.Resolution.Width,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr ResolutionWidth}"/><TextBlock Grid.Column="1" Text="×" Margin="8,0" VerticalAlignment="Center"/><TextBox Grid.Column="2" Text="{Binding Draft.Resolution.Height,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr ResolutionHeight}"/>
+       </Grid></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr ScalingPolicy}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding ScaleModes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Draft.ScaleMode}" AutomationProperties.Name="{l:Tr ScalingPolicy}"/></StackPanel>
+     </Grid>
+     <CheckBox Content="{l:Tr PreferFullscreen}" IsChecked="{Binding Draft.PreferFullscreen}"/>
+    </StackPanel></GroupBox>
+    <GroupBox x:Name="InputCard" Header="{l:Tr InputAudioSection}" Style="{StaticResource Card}"><StackPanel>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr KeyboardHookMode}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding KeyboardHookModes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Draft.KeyboardHookMode}" AutomationProperties.Name="{l:Tr KeyboardHookMode}"/></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr AudioMode}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding AudioModes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Draft.AudioMode}" AutomationProperties.Name="{l:Tr AudioMode}"/></StackPanel>
+     </Grid>
+     <TextBlock Text="{l:Tr KeyboardHookHelp}" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><CheckBox Content="{l:Tr EnableWindowsKey}" IsChecked="{Binding Draft.EnableWindowsKey}"/><CheckBox Content="{l:Tr StartViewOnly}" IsChecked="{Binding Draft.StartViewOnly}"/></StackPanel>
+      <StackPanel Grid.Column="2"><CheckBox Content="{l:Tr RelativeMouseMode}" IsChecked="{Binding Draft.RelativeMouseMode}" ToolTip="{l:Tr RelativeMouseHelp}"/><CheckBox Content="{l:Tr Clipboard}" IsChecked="{Binding Draft.ClipboardEnabled}"/></StackPanel>
+     </Grid>
+     <TextBlock Text="{l:Tr RelativeMouseHelp}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+    </StackPanel></GroupBox>
+    <GroupBox x:Name="BridgeCard" Header="{l:Tr MouseBridgeSection}" Style="{StaticResource Card}"><StackPanel>
+     <CheckBox Content="{l:Tr MouseBridgeEnable}" IsChecked="{Binding Draft.RelativeBridgeEnabled}"/>
+     <TextBlock Text="{l:Tr MouseBridgeHelp}" Style="{StaticResource Caption}" Margin="24,0,0,4"/>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr MouseBridgeHost}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.RelativeBridgeHost}" MaxLength="255" AutomationProperties.Name="{l:Tr MouseBridgeHost}"/></StackPanel>
+      <StackPanel Grid.Column="2"><TextBlock Text="{l:Tr MouseBridgePort}" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Draft.RelativeBridgePort,ValidatesOnExceptions=True}" AutomationProperties.Name="{l:Tr MouseBridgePort}"/></StackPanel>
+     </Grid>
+     <DockPanel Margin="0,4,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="{l:Tr SetBridgeToken}" Command="{Binding SetBridgeTokenCommand}"/><Button Content="{l:Tr ClearBridgeToken}" Command="{Binding ClearBridgeTokenCommand}" Style="{StaticResource DestructiveButton}" Margin="0"/></StackPanel>
+      <TextBlock Text="{Binding BridgeTokenState}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     </DockPanel>
+    </StackPanel></GroupBox>
+    <GroupBox x:Name="SecurityCard" Header="{l:Tr SecuritySection}" Style="{StaticResource Card}"><StackPanel>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <StackPanel><TextBlock Text="{l:Tr AuthenticationLevel}" Style="{StaticResource FieldLabel}"/><ComboBox ItemsSource="{Binding AuthenticationLevels}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding Draft.AuthenticationLevel}" AutomationProperties.Name="{l:Tr AuthenticationLevel}"/></StackPanel>
+      <TextBlock Grid.Column="2" Text="{l:Tr AuthenticationHelp}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,18,0,0"/>
+     </Grid>
+    </StackPanel></GroupBox>
+   </StackPanel>
+  </ScrollViewer>
+ </DockPanel>
+</Window>

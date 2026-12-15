@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([string]$OutputRoot)
 $ErrorActionPreference='Stop'
-if(!$OutputRoot){$OutputRoot=Join-Path $PSScriptRoot '../artifacts/P4.1'}
+if(!$OutputRoot){$OutputRoot=Join-Path $PSScriptRoot '../artifacts/current'}
 $release=Join-Path ([IO.Path]::GetFullPath($OutputRoot)) 'release'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

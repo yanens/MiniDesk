@@ -48,6 +48,15 @@ public sealed class TaskItemViewModel(TaskQueueItem item) : ObservableObject
 
 public sealed record TaskTemplateOption(string Id,string Key) {public string Name=>Text.T(Key);}
 public sealed record TaskTargetOption(string Id,string Name);
+/// <summary>Account picker entry. The id never changes; the label is updated in place (placeholder → real label, language change),
+/// so the ComboBox never loses its selected item.</summary>
+public sealed class AccountOption(string id,string name) : ObservableObject
+{
+    string name=name;
+    public string Id {get;}=id;
+    public string Name {get=>name;set=>Set(ref name,value??"");}
+    public override string ToString()=>Name;
+}
 
 /// <summary>Tasks page: a manual queue of tool runs. Nothing runs without Start queue / Run step: no timers, no schedule.</summary>
 public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskCompanionHost
@@ -63,7 +72,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     TaskQueueConfiguration config=new();
     TaskItemViewModel? selected;TaskQueueItem draft=TaskTemplates.Create(TaskTemplates.Custom);
     ITaskQueueRunner? runner;Task? runTask;LocalTaskQueueRunner? localCompanion;
-    int selectedTab,suppressDraftWrites;bool accountsTried,logCollapsed,queueSettingsExpanded;
+    int selectedTab,suppressDraftWrites;bool accountsTried,queueSettingsExpanded;
     bool running,disposed,isNew,editorFeedbackIsError;string status="",runnerState="",argsText="",processesText="",editorFeedback="";
     readonly List<AsyncCommand> commands=[];readonly List<RelayCommand> relays=[];
 
@@ -91,22 +100,23 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         SkipCommand=Command(()=>Control(r=>r.SkipCurrentAsync(),"TaskSkipRequested"),()=>running);
         ResetTodayCommand=Command(async()=>{TaskQueueStore.ResetToday(config);await PersistAsync();RefreshCompleted();Status=Text.T("TaskTodayReset");},()=>!running);
         ClearLogCommand=Command(()=>{LogLines.Clear();return Task.CompletedTask;});
-        ToggleLogCommand=Command(()=>{LogCollapsed=!LogCollapsed;return Task.CompletedTask;});
+        CopyLogCommand=Command(()=>{CopyLog();return Task.CompletedTask;});
         GameAccounts=new GameAccountsViewModel(this,dialogs);
         GameAccounts.AccountsChanged+=()=>{RaiseAccounts();RefreshAccountLabels();};
     }
 
     // ---- Game Accounts tab (loaded when shown, or once in the background when a task is bound to an account) ----
     public GameAccountsViewModel GameAccounts {get;}
-    /// <summary>0 Task Settings, 1 Game Accounts.</summary>
+    public const int LogTab=0,SettingsTab=1,AccountsTab=2;
+    /// <summary>0 Execution log (default), 1 Task settings, 2 Game accounts. Selecting a task never changes it.</summary>
     public int SelectedTab
     {
         get=>selectedTab;
         set
         {
-            if(selectedTab==value)return;
+            if(selectedTab==value||value<0)return;
             selectedTab=value;Raise();
-            if(value==1){GameAccounts.SelectGame(draft.GameId);_=GameAccounts.EnsureLoadedAsync();}
+            if(value==AccountsTab){GameAccounts.SelectGame(draft.GameId);_=GameAccounts.EnsureLoadedAsync();}
         }
     }
     public IRunnerCompanionApi Companion()
@@ -134,21 +144,24 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     public string DraftGameAccountId {get=>draft.GameAccountId;set{if(suppressDraftWrites>0||value==null||draft.GameAccountId==value)return;draft.GameAccountId=value;Raise();}}
     /// <summary>"Don't switch" plus the saved accounts of the task's game; an id that is not (yet) known stays selectable.
     /// One collection, updated in place, so the ComboBox keeps its selection.</summary>
-    public ObservableCollection<TaskTargetOption> AccountOptions {get;}=[];
+    public ObservableCollection<AccountOption> AccountOptions {get;}=[];
+    /// <summary>Matches entries by id (ordinal): an existing entry is renamed and moved in place, never removed and recreated,
+    /// so the picker keeps the selected account when the async account list arrives (placeholder "Unknown (id)" → "yan").</summary>
     void SyncAccountOptions()
     {
-        var want=new List<TaskTargetOption>{new("",Text.T("TaskAccountNone"))};
-        want.AddRange(GameAccounts.AllAccounts.Where(a=>a.GameId==draft.GameId).Select(a=>new TaskTargetOption(a.Id,a.Label)));
-        if(draft.GameAccountId.Length>0&&want.All(o=>o.Id!=draft.GameAccountId))want.Add(new(draft.GameAccountId,Text.F("TaskAccountUnknown",draft.GameAccountId)));
+        var want=new List<(string Id,string Name)>{("",Text.T("TaskAccountNone"))};
+        want.AddRange(GameAccounts.AllAccounts.Where(a=>a.GameId==draft.GameId).Select(a=>(a.Id,a.Label)));
+        if(draft.GameAccountId.Length>0&&want.All(o=>!string.Equals(o.Id,draft.GameAccountId,StringComparison.Ordinal)))want.Add((draft.GameAccountId,Text.F("TaskAccountUnknown",draft.GameAccountId)));
         suppressDraftWrites++;
         try
         {
             for(int i=0;i<want.Count;i++)
             {
-                if(i<AccountOptions.Count&&AccountOptions[i]==want[i])continue;
                 int at=-1;
-                for(int k=i+1;k<AccountOptions.Count;k++)if(AccountOptions[k]==want[i]){at=k;break;}
-                if(at>=0)AccountOptions.Move(at,i);else AccountOptions.Insert(i,want[i]);
+                for(int k=i;k<AccountOptions.Count;k++)if(string.Equals(AccountOptions[k].Id,want[i].Id,StringComparison.Ordinal)){at=k;break;}
+                if(at<0){AccountOptions.Insert(i,new AccountOption(want[i].Id,want[i].Name));continue;}
+                if(at!=i)AccountOptions.Move(at,i);
+                AccountOptions[i].Name=want[i].Name;
             }
             while(AccountOptions.Count>want.Count)AccountOptions.RemoveAt(AccountOptions.Count-1);
             Raise(nameof(DraftGameAccountId));   // re-select after the list changed
@@ -184,7 +197,17 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     public AsyncCommand BrowseWorkingDirCommand {get;}public AsyncCommand BrowseExecutableCommand {get;}public AsyncCommand BrowseLogCommand {get;}
     public AsyncCommand SetTokenCommand {get;}public AsyncCommand ClearTokenCommand {get;}public AsyncCommand TestConnectionCommand {get;}
     public AsyncCommand StartQueueCommand {get;}public AsyncCommand RunStepCommand {get;}public AsyncCommand StopCommand {get;}public AsyncCommand SkipCommand {get;}
-    public AsyncCommand ResetTodayCommand {get;}public AsyncCommand ClearLogCommand {get;}public AsyncCommand ToggleLogCommand {get;}
+    public AsyncCommand ResetTodayCommand {get;}public AsyncCommand ClearLogCommand {get;}
+    /// <summary>Copies every task log line (oldest first) to the clipboard.</summary>
+    public AsyncCommand CopyLogCommand {get;}
+    void CopyLog()
+    {
+        if(LogLines.Count==0){Status=Text.T("TaskLogEmpty");return;}
+        try {System.Windows.Clipboard.SetText(string.Join(Environment.NewLine,LogLines));Status=Text.F("TaskLogCopied",LogLines.Count);}
+        catch(System.Runtime.InteropServices.ExternalException e){Status=Text.F("TaskRunnerError",e.Message);}
+    }
+    /// <summary>After the runner answered (test or a runner-mode run), fetch the account labels once in the background.</summary>
+    void AutoLoadAccounts(){if(!disposed&&!GameAccounts.IsLoaded&&!GameAccounts.IsBusy)_=GameAccounts.EnsureLoadedAsync();}
 
     public bool IsRunning {get=>running;private set{if(running==value)return;running=value;Raise();Raise(nameof(CanEdit));RefreshCommands();if(value)clock.Start();else clock.Stop();GameAccounts.OnRunningChanged();}}
     public bool CanEdit=>!running;
@@ -195,20 +218,6 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     public bool HasEditorFeedback=>editorFeedback.Length>0;
     void Feedback(string text,bool error){EditorFeedbackIsError=error;EditorFeedback=text;}
     public string RunnerState {get=>runnerState;set=>Set(ref runnerState,value);}
-    /// <summary>Log pane height (72..480), saved in tasks.json when the splitter is released.</summary>
-    public double LogPaneHeight
-    {
-        get=>config.LogPaneHeight;
-        set
-        {
-            double height=Math.Round(Math.Clamp(double.IsFinite(value)?value:TaskQueueStore.DefaultLogPaneHeight,TaskQueueStore.MinLogPaneHeight,TaskQueueStore.MaxLogPaneHeight));
-            if(Math.Abs(height-config.LogPaneHeight)<0.5)return;
-            config.LogPaneHeight=height;Raise();_=PersistAsync();
-        }
-    }
-    /// <summary>Log pane folded to its header row; opens again when a queue or step starts.</summary>
-    public bool LogCollapsed {get=>logCollapsed;set{if(logCollapsed==value)return;logCollapsed=value;Raise();Raise(nameof(LogToggleText));}}
-    public string LogToggleText=>Text.T(logCollapsed?"TaskLogExpand":"TaskLogCollapse");
     /// <summary>Queue and companion runner settings; opened automatically while the runner still needs a token.</summary>
     public bool QueueSettingsExpanded {get=>queueSettingsExpanded;set=>Set(ref queueSettingsExpanded,value);}
     public bool NeedsRunnerSetup=>IsRunnerMode&&!config.Runner.HasToken;
@@ -227,7 +236,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     public int KillGraceSeconds {get=>config.KillGraceSeconds;set{if(running||value==config.KillGraceSeconds)return;if(value is <0 or >300){Status=Text.T("TaskKillGraceInvalid");Raise();return;}config.KillGraceSeconds=value;SaveSettings();}}
     public string TokenState=>Text.T(config.Runner.HasToken?"TaskTokenSaved":"TaskTokenMissing");
     void SaveSettings(){RaiseSettings();_=PersistAsync();}
-    void RaiseSettings(){foreach(string n in new[]{nameof(ExecutionMode),nameof(IsRunnerMode),nameof(RunnerHost),nameof(RunnerPort),nameof(TargetConnectionId),nameof(SkipCompletedToday),nameof(StopOnFailure),nameof(AutoViewOnly),nameof(KillGraceSeconds),nameof(TokenState),nameof(NeedsRunnerSetup),nameof(LogPaneHeight)})Raise(n);
+    void RaiseSettings(){foreach(string n in new[]{nameof(ExecutionMode),nameof(IsRunnerMode),nameof(RunnerHost),nameof(RunnerPort),nameof(TargetConnectionId),nameof(SkipCompletedToday),nameof(StopOnFailure),nameof(AutoViewOnly),nameof(KillGraceSeconds),nameof(TokenState),nameof(NeedsRunnerSetup)})Raise(n);
         if(NeedsRunnerSetup)QueueSettingsExpanded=true;
         RefreshCommands();}
 
@@ -293,7 +302,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         var sibling=config.Tasks.FirstOrDefault(t=>t.ToolType==tool&&!string.IsNullOrWhiteSpace(t.WorkingDir));
         if(sibling!=null)item.WorkingDir=sibling.WorkingDir;
         selected=null;isNew=true;Raise(nameof(SelectedItem));LoadDraft(item);Raise(nameof(HasSelection));Raise(nameof(NoSelection));RefreshCommands();
-        SelectedTab=0;
+        SelectedTab=SettingsTab;
         Status=Text.T(sibling!=null?"TaskNewDraftPrefilled":"TaskNewDraft");
     }
     /// <summary>Saved copy of the selected task right below it, for another account of the same game (account left empty on purpose).</summary>
@@ -315,7 +324,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         Items.Insert(row<0?Items.Count:row+1,item);
         selected=item;isNew=false;Raise(nameof(SelectedItem));Raise(nameof(HasSelection));Raise(nameof(NoSelection));LoadDraft(copy);
         RefreshAccountLabels();RefreshCompleted();RefreshCommands();
-        SelectedTab=0;
+        SelectedTab=SettingsTab;
         Status=Text.F("TaskDuplicated",copy.Name);Feedback(Status,false);
     }
     /// <summary>Puts the tool template's launch settings into the editor (folder, name, timeout and account are kept). Nothing is saved until Save.</summary>
@@ -394,6 +403,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
             await using var probe=CreateRunner();
             var state=await Task.Run(()=>probe.PingAsync(lifetime.Token));
             RunnerState=Text.F("TaskRunnerOk",state.SessionId?.ToString()??"?",Text.T(state.Admin?"Yes":"No"),Text.T(state.Running?"TaskRunnerBusy":"TaskRunnerIdle"));
+            AutoLoadAccounts();
         }
         catch(TaskRunnerException e){RunnerState=Describe(e);}
         catch(OperationCanceledException){}
@@ -418,7 +428,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         string runId=TaskRunnerProtocol.NewRunId();
         var snapshot=config with {Runner=config.Runner with {},Tasks=[..tasks]};
         foreach(var row in Items)if(tasks.Any(t=>t.Id==row.Id))row.ResetRun();
-        runner=active;IsRunning=true;LogCollapsed=false;
+        runner=active;IsRunning=true;SelectedTab=LogTab;
         // View-only for the bound session while tools run; restored only if this queue set it.
         RdpSessionViewModel? session=config.AutoViewOnly&&config.TargetConnectionId.Length>0?findSession(config.TargetConnectionId):null;
         bool lockedByQueue=session!=null&&!session.IsViewOnly;
@@ -426,6 +436,8 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         Append($"▶ {Text.F("TaskRunStarted",tasks.Count,Text.T(config.ExecutionMode==TaskExecutionMode.Local?"TaskModeLocal":"TaskModeRunner"))}");
         log.Write("Info","Tasks",$"run {runId} started: {tasks.Count} task(s), mode {ExecutionMode}");
         Status=Text.T("TaskRunning");
+        bool runnerMode=config.ExecutionMode==TaskExecutionMode.Runner;
+        if(runnerMode)AutoLoadAccounts();
         try
         {
             runTask=Task.Run(()=>active.RunAsync(runId,snapshot,tasks,e=>dispatcher.BeginInvoke(()=>OnEvent(e,today)),lifetime.Token));
@@ -444,7 +456,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
             foreach(var row in Items)if(row.Status==TaskStepStatus.Running)row.Finish(TaskStepStatus.Cancelled,Text.T("TaskRunEndedUnexpectedly"),null);
             runner=null;runTask=null;
             try {await active.DisposeAsync();}catch(Exception e) when(e is IOException or ObjectDisposedException){}
-            if(!disposed){IsRunning=false;await PersistAsync();RefreshCompleted();}
+            if(!disposed){IsRunning=false;await PersistAsync();RefreshCompleted();if(runnerMode)AutoLoadAccounts();}
         }
     }
     void OnEvent(TaskRunEvent e,string today)
@@ -493,7 +505,8 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
         config=await store.LoadAsync(token);
         if(store.LoadError!=null){Status=Text.F("TaskLoadFailed",store.LoadError);log.Write("Warning","Tasks","tasks.json could not be loaded; a backup copy was kept");}
         Items.Clear();foreach(var item in config.Tasks)Items.Add(Track(new TaskItemViewModel(item)));
-        selected=null;isNew=false;Raise(nameof(SelectedItem));Raise(nameof(HasSelection));Raise(nameof(NoSelection));LoadDraft(null);RaiseSettings();RefreshCompleted();Raise(nameof(TargetConnections));
+        // Phase 6D: the first task is selected on load (a clean draft: IsDraftDirty stays false).
+        selected=Items.FirstOrDefault();isNew=false;LoadDraft(selected?.Item);Raise(nameof(SelectedItem));Raise(nameof(HasSelection));Raise(nameof(NoSelection));RaiseSettings();RefreshCompleted();Raise(nameof(TargetConnections));RefreshCommands();
         RefreshAccountLabels();
         // Bound accounts: fetch their labels once in the background (an offline runner only leaves a note in the Game accounts tab).
         if(config.Tasks.Any(t=>t.GameAccountId.Length>0)&&!accountsTried){accountsTried=true;_=GameAccounts.EnsureLoadedAsync();}
@@ -512,7 +525,7 @@ public sealed class TasksViewModel : ObservableObject,IAsyncDisposable,ITaskComp
     {
         foreach(var o in ExecutionModes.Concat(CompletionModes).Concat(ToolTypes).Concat(GameIds))o.Refresh();
         foreach(var row in Items)row.OnLanguage();
-        Raise(nameof(Templates));Raise(nameof(TargetConnections));Raise(nameof(TokenState));Raise(nameof(LogToggleText));
+        Raise(nameof(Templates));Raise(nameof(TargetConnections));Raise(nameof(TokenState));
         GameAccounts.OnLanguage();RaiseAccounts();
     }
     /// <summary>Sanitized summary for diagnostics: counts and modes only; no paths, names, tokens or ciphertext.</summary>

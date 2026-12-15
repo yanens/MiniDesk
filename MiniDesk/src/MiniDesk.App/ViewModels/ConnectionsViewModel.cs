@@ -7,24 +7,19 @@ using MiniDesk.Core.Localization;
 using MiniDesk.Windows.Security;
 namespace MiniDesk.App.ViewModels;
 
-/// <summary>Connection CRUD. Edits happen on a draft copy and are validated + saved atomically; open sessions keep their own snapshot.</summary>
+/// <summary>Connection CRUD. The editor window edits a draft copy (BeginEdit / BeginNew) that is validated and saved atomically
+/// (SaveDraftAsync); the top-bar strip duplicates, deletes or sets the default per profile. Open sessions keep their own snapshot.</summary>
 public sealed class ConnectionsViewModel : ObservableObject
 {
     readonly ConnectionStore store;readonly FileLog log;readonly UserDialogs dialogs;
     readonly List<AsyncCommand> commands=[];
     ConnectionConfiguration configuration=new();
     ConnectionProfile? selected;ConnectionProfile draft=ConnectionStore.CreateSample();
-    string status="";bool busy;
+    string status="";bool busy,isNew;
     public ConnectionsViewModel(ConnectionStore store,FileLog log,UserDialogs dialogs)
     {
         this.store=store;this.log=log;this.dialogs=dialogs;
         AsyncCommand Command(Func<Task> action,Func<bool>? allowed=null){var c=new AsyncCommand(()=>Guard(action),()=>!busy&&(allowed?.Invoke()??true));commands.Add(c);return c;}
-        NewCommand=Command(NewAsync,()=>Connections.Count<ConnectionStore.MaxConnections);
-        DuplicateCommand=Command(DuplicateAsync,()=>selected!=null&&Connections.Count<ConnectionStore.MaxConnections);
-        DeleteCommand=Command(DeleteAsync,()=>selected!=null&&Connections.Count>1);
-        DefaultCommand=Command(async()=>{if(selected==null)return;configuration.DefaultConnectionId=selected.Id;await PersistAsync();Raise(nameof(IsDefault));Raise(nameof(DefaultConnectionName));},()=>selected!=null);
-        SaveCommand=Command(SaveAsync,()=>selected!=null);
-        RevertCommand=Command(()=>{Select(selected);Status="";return Task.CompletedTask;},()=>selected!=null);
         SetPasswordCommand=Command(SetPasswordAsync,()=>selected!=null);
         ClearPasswordCommand=Command(()=>{Draft.CredentialMode=ConnectionStore.PromptCredentials;Draft.EncryptedPassword=null;RaiseDraft();Status=Text.T("PasswordClearedUnsaved");return Task.CompletedTask;},()=>Draft.HasSavedPassword);
         SetBridgeTokenCommand=Command(SetBridgeTokenAsync,()=>selected!=null);
@@ -48,19 +43,14 @@ public sealed class ConnectionsViewModel : ObservableObject
     }
     public ObservableCollection<ConnectionProfile> Connections {get;}=[];
     public string? LoadError=>store.LoadError;
-    public ConnectionProfile? SelectedConnection
-    {
-        get=>selected;
-        set
-        {
-            if(value==null||ReferenceEquals(value,selected))return;
-            if(IsDirty&&!dialogs.Confirm(Text.T("DiscardConnectionChanges"))){Raise();return;}
-            Select(value);
-        }
-    }
+    /// <summary>The profile the editor draft came from (a not-yet-saved profile in create mode).</summary>
+    public ConnectionProfile? SelectedConnection=>selected;
+    /// <summary>True while the editor creates a connection that is not in connections.json yet.</summary>
+    public bool IsNew=>isNew;
+    public bool CanAdd=>Connections.Count<ConnectionStore.MaxConnections;
     /// <summary>Editable copy of the selected connection. Never shared with an open session.</summary>
     public ConnectionProfile Draft=>draft;
-    public bool IsDirty=>selected!=null&&!draft.Equals(selected);
+    public bool IsDirty=>selected!=null&&(isNew||!draft.Equals(selected));
     public bool IsDefault=>selected?.Id==configuration.DefaultConnectionId;
     public string DefaultConnectionName=>Connections.FirstOrDefault(p=>p.Id==configuration.DefaultConnectionId)?.Name??"";
     public ConnectionProfile? DefaultConnection=>Connections.FirstOrDefault(p=>p.Id==configuration.DefaultConnectionId);
@@ -78,8 +68,7 @@ public sealed class ConnectionsViewModel : ObservableObject
     public LocalizedValue[] AudioModes {get;}=[new("mute","AudioMute"),new("local","AudioLocal"),new("remote","AudioRemote")];
     public LocalizedValue[] KeyboardHookModes {get;}=[new(1,"KeyboardRemote"),new(2,"KeyboardFullscreen"),new(0,"KeyboardLocal")];
     public LocalizedValue[] AuthenticationLevels {get;}=[new(2,"AuthWarn"),new(1,"AuthRequire"),new(0,"AuthIgnore")];
-    public AsyncCommand NewCommand {get;}public AsyncCommand DuplicateCommand {get;}public AsyncCommand DeleteCommand {get;}public AsyncCommand DefaultCommand {get;}
-    public AsyncCommand SaveCommand {get;}public AsyncCommand RevertCommand {get;}public AsyncCommand SetPasswordCommand {get;}public AsyncCommand ClearPasswordCommand {get;}
+    public AsyncCommand SetPasswordCommand {get;}public AsyncCommand ClearPasswordCommand {get;}
     public event Action? ConnectionsChanged;
     public async Task LoadAsync(CancellationToken token)
     {
@@ -89,15 +78,56 @@ public sealed class ConnectionsViewModel : ObservableObject
         if(store.LoadError!=null){Status=Text.F("ConnectionsLoadFailed",store.LoadError);log.Write("Warning","Connections",$"connections.json unreadable; defaults used; backup={(store.CorruptBackup!=null)}");}
         Raise(nameof(DefaultConnectionName));Raise(nameof(Groups));ConnectionsChanged?.Invoke();
     }
-    public void Select(ConnectionProfile? profile)
+    void Select(ConnectionProfile? profile)
     {
         if(profile==null)return;
         selected=profile;draft=ConnectionStore.Snapshot(profile);
         Raise(nameof(SelectedConnection));RaiseDraft();
     }
+    /// <summary>Editor: starts editing a copy of the saved profile with this id.</summary>
+    public void BeginEdit(ConnectionProfile profile)
+    {
+        isNew=false;Status="";
+        Select(Connections.FirstOrDefault(c=>c.Id==profile.Id)??profile);Raise(nameof(IsNew));
+    }
+    /// <summary>Editor: starts a new, unsaved connection. False when the connection limit is reached.</summary>
+    public bool BeginNew()
+    {
+        if(!CanAdd){Status=Text.T("ConnectionLimitReached");return false;}
+        isNew=true;Status="";
+        Select(new ConnectionProfile{Name=Text.T("NewConnectionName"),Group=DefaultConnection?.Group??""});Raise(nameof(IsNew));
+        return true;
+    }
+    /// <summary>Editor Save: validates and persists the draft. True only when it was saved (the editor then closes).</summary>
+    public async Task<bool> SaveDraftAsync()
+    {
+        if(busy)return false;busy=true;Refresh();
+        try {return await SaveAsync();}
+        catch(Exception e){Status=Text.Error(e);log.Write("Error","Connections",e.Message,e.HResult);return false;}
+        finally{busy=false;Refresh();}
+    }
+    /// <summary>Editor Cancel/Esc/X: true when the draft may be dropped (unchanged, or the user agreed to discard it).</summary>
+    public bool ConfirmDiscard()=>!IsDirty||dialogs.Confirm(Text.T("DiscardConnectionChanges"));
+    public Task<ConnectionProfile?> DuplicateAsync(ConnectionProfile profile)=>Run(()=>DuplicateCoreAsync(profile));
+    public Task<ConnectionProfile?> DeleteAsync(ConnectionProfile profile)=>Run(()=>DeleteCoreAsync(profile));
+    public Task<ConnectionProfile?> SetDefaultAsync(ConnectionProfile profile)=>Run(async()=>
+    {
+        var saved=Connections.FirstOrDefault(c=>c.Id==profile.Id);if(saved==null)return null;
+        string old=configuration.DefaultConnectionId;configuration.DefaultConnectionId=saved.Id;
+        try {await PersistAsync();} catch {configuration.DefaultConnectionId=old;throw;}
+        Raise(nameof(IsDefault));Raise(nameof(DefaultConnectionName));
+        return saved;
+    });
+    async Task<ConnectionProfile?> Run(Func<Task<ConnectionProfile?>> action)
+    {
+        if(busy)return null;busy=true;Refresh();
+        try {return await action();}
+        catch(Exception e){Status=Text.Error(e);log.Write("Error","Connections",e.Message,e.HResult);return null;}
+        finally{busy=false;Refresh();}
+    }
     void RaiseDraft()
     {
-        foreach(string name in new[]{nameof(Draft),nameof(Host),nameof(ShowLoopbackHint),nameof(HasSavedPassword),nameof(PasswordState),nameof(BridgeTokenState),nameof(IsDirty),nameof(IsDefault)})Raise(name);
+        foreach(string name in new[]{nameof(Draft),nameof(Host),nameof(ShowLoopbackHint),nameof(HasSavedPassword),nameof(PasswordState),nameof(BridgeTokenState),nameof(IsDirty),nameof(IsDefault),nameof(CanAdd)})Raise(name);
         foreach(var command in commands)command.Refresh();
     }
     async Task Guard(Func<Task> action)
@@ -112,48 +142,57 @@ public sealed class ConnectionsViewModel : ObservableObject
     {
         configuration.Connections=[..Connections];
         await store.SaveAsync(configuration);
-        Status=Text.T("Saved");Raise(nameof(Groups));ConnectionsChanged?.Invoke();
+        Status=Text.T("Saved");Raise(nameof(Groups));Raise(nameof(CanAdd));ConnectionsChanged?.Invoke();
     }
-    async Task SaveAsync()
+    async Task<bool> SaveAsync()
     {
-        if(selected==null)return;
+        if(selected==null)return false;
         var candidate=ConnectionStore.Snapshot(draft);
         try {ConnectionStore.ValidateProfile(candidate);}
-        catch(InvalidDataException e){Status=Text.F("ConnectionInvalid",e.Message);return;}
-        int index=Connections.IndexOf(selected);
-        var previous=selected;
-        Connections[index]=candidate;
-        try {await PersistAsync();}
-        catch {Connections[index]=previous;throw;}
+        catch(InvalidDataException e){Status=Text.F("ConnectionInvalid",e.Message);return false;}
+        if(isNew)
+        {
+            if(!CanAdd){Status=Text.T("ConnectionLimitReached");return false;}
+            Connections.Add(candidate);
+            try {await PersistAsync();} catch {Connections.Remove(candidate);throw;}
+            isNew=false;Raise(nameof(IsNew));
+        }
+        else
+        {
+            int index=Connections.ToList().FindIndex(c=>c.Id==selected.Id);
+            if(index<0){Status=Text.T("ConnectionMissing");return false;}
+            var previous=Connections[index];
+            Connections[index]=candidate;
+            try {await PersistAsync();}
+            catch {Connections[index]=previous;throw;}
+        }
         Select(candidate);
         if(ConnectionStore.NeedsLoopbackHint(candidate.Host))Status=Text.T("SavedWithLoopbackHint");
+        return true;
     }
-    async Task NewAsync()
+    async Task<ConnectionProfile?> DuplicateCoreAsync(ConnectionProfile profile)
     {
-        if(IsDirty&&!dialogs.Confirm(Text.T("DiscardConnectionChanges")))return;
-        var profile=new ConnectionProfile{Name=Text.T("NewConnectionName"),Group=selected?.Group??""};
-        Connections.Add(profile);
-        try {await PersistAsync();} catch {Connections.Remove(profile);throw;}
-        Select(profile);
-    }
-    async Task DuplicateAsync()
-    {
-        if(selected==null)return;
-        var copy=ConnectionStore.Duplicate(selected,(selected.Name+Text.T("CopySuffix")) is var name&&name.Length>80?name[..80]:name);
+        var source=Connections.FirstOrDefault(c=>c.Id==profile.Id);
+        if(source==null||!CanAdd)return null;
+        var copy=ConnectionStore.Duplicate(source,(source.Name+Text.T("CopySuffix")) is var name&&name.Length>80?name[..80]:name);
         Connections.Add(copy);
         try {await PersistAsync();} catch {Connections.Remove(copy);throw;}
-        Select(copy);Status=Text.T("DuplicateNoPassword");
+        Status=Text.T("DuplicateNoPassword");
+        return copy;
     }
-    async Task DeleteAsync()
+    async Task<ConnectionProfile?> DeleteCoreAsync(ConnectionProfile profile)
     {
-        if(selected==null||Connections.Count<=1||!dialogs.Confirm(Text.F("ConfirmDeleteConnection",selected.Name)))return;
-        var removed=selected;int index=Connections.IndexOf(removed);
+        var removed=Connections.FirstOrDefault(c=>c.Id==profile.Id);
+        if(removed==null||Connections.Count<=1||!dialogs.Confirm(Text.F("ConfirmDeleteConnection",removed.Name)))return null;
+        int index=Connections.IndexOf(removed);
         Connections.Remove(removed);
         string oldDefault=configuration.DefaultConnectionId;
         if(configuration.DefaultConnectionId==removed.Id)configuration.DefaultConnectionId=Connections[0].Id;
         try {await PersistAsync();}
         catch {Connections.Insert(index,removed);configuration.DefaultConnectionId=oldDefault;throw;}
-        Select(Connections[Math.Min(index,Connections.Count-1)]);Raise(nameof(DefaultConnectionName));
+        if(ReferenceEquals(selected,removed))Select(DefaultConnection??Connections[0]);
+        Raise(nameof(DefaultConnectionName));
+        return removed;
     }
     Task SetPasswordAsync()
     {

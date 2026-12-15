@@ -12,4 +12,9 @@
 <SolidColorBrush x:Key="SelectionBrush" Color="#E7EEFD"/>
 <SolidColorBrush x:Key="SuccessBrush" Color="#16A34A"/>
 <SolidColorBrush x:Key="ErrorBrush" Color="#DC2626"/>
+<!-- Soft tinted pill backgrounds (status badges): text/dot keep the solid brushes above. -->
+<SolidColorBrush x:Key="SuccessBadgeBrush" Color="#DCFCE7"/>
+<SolidColorBrush x:Key="AccentBadgeBrush" Color="#DBEAFE"/>
+<SolidColorBrush x:Key="ErrorBadgeBrush" Color="#FEE2E2"/>
+<SolidColorBrush x:Key="NeutralBadgeBrush" Color="#EEF0F4"/>
 </ResourceDictionary>

@@ -66,6 +66,8 @@ public class TaskQueueTests
         var config=await store.LoadAsync();
         Assert.Null(store.LoadError);Assert.Null(store.CorruptBackup);
         Assert.Equal(TaskQueueStore.DefaultLogPaneHeight,config.LogPaneHeight);
+        Assert.Equal(200,TaskQueueStore.DefaultLogPaneHeight);
+        Assert.All(config.Tasks,t=>Assert.Equal(TaskCompletionMode.ProcessExit,t.CompletionMode));   // saved BetterGI tasks keep their own completion; the new template never rewrites them
         Assert.Equal(["User/config.json","User/config.json"],config.Tasks.Select(t=>t.ConfigPath));
         Assert.Equal("0a1b2c3d",config.Tasks[0].GameAccountId);
         config.LogPaneHeight=240;
@@ -151,7 +153,9 @@ public class TaskQueueTests
         foreach(var e in expected)
         {
             var t=TaskTemplates.Create(e.Tool);
-            Assert.Equal((e.Tool,e.Game,e.Exe,e.Config,e.Timeout,e.Cooldown,e.Stop,TaskCompletionMode.ProcessExit),(t.ToolType,t.GameId,t.Executable,t.ConfigPath,t.TimeoutMinutes,t.CooldownSeconds,t.StopGameAfterRun,t.CompletionMode));
+            var mode=e.Tool==TaskTemplates.BetterGi?TaskCompletionMode.LogPattern:TaskCompletionMode.ProcessExit;
+            Assert.Equal((e.Tool,e.Game,e.Exe,e.Config,e.Timeout,e.Cooldown,e.Stop,mode),(t.ToolType,t.GameId,t.Executable,t.ConfigPath,t.TimeoutMinutes,t.CooldownSeconds,t.StopGameAfterRun,t.CompletionMode));
+            Assert.Equal((e.Tool==TaskTemplates.BetterGi?"一条龙和配置组任务结束":"",""),(t.CompletionPattern,t.CompletionLogPath));
             Assert.Equal(e.Args,t.Args);Assert.Equal("",t.WorkingDir);
             Assert.Equal(e.Processes,t.GameProcessNames);Assert.Equal(TaskTemplates.DefaultName(e.Tool),t.Name);
             if(e.Exe.Length>0)TaskQueueStore.ValidateItem(t with {WorkingDir=@"C:\Tools"});
@@ -170,7 +174,7 @@ public class TaskQueueTests
         };
         var updated=TaskTemplates.ApplyDefaults(old);
         Assert.Equal(["startOneDragon"],updated.Args);Assert.Equal(["YuanShen.exe"],updated.GameProcessNames);
-        Assert.Equal((TaskCompletionMode.ProcessExit,"",true,"BetterGI.exe"),(updated.CompletionMode,updated.CompletionPattern,updated.StopGameAfterRun,updated.Executable));
+        Assert.Equal((TaskCompletionMode.LogPattern,TaskTemplates.BetterGiDonePattern,"",true,"BetterGI.exe"),(updated.CompletionMode,updated.CompletionPattern,updated.CompletionLogPath,updated.StopGameAfterRun,updated.Executable));
         Assert.Equal(("genshin","My Genshin",false,@"D:\Application\Game\BetterGI",45d,5,"main"),(updated.Id,updated.Name,updated.Enabled,updated.WorkingDir,updated.TimeoutMinutes,updated.CooldownSeconds,updated.GameAccountId));
         Assert.Empty(old.Args);   // the original is not modified
         TaskQueueStore.ValidateItem(updated);
@@ -232,7 +236,7 @@ public class TaskQueueTests
         Assert.Throws<InvalidDataException>(()=>TaskRunnerProtocol.Parse(new byte[TaskRunnerProtocol.MaxLineBytes+1]));
         foreach(var status in Enum.GetValues<TaskStepStatus>().Where(s=>s is not (TaskStepStatus.Pending or TaskStepStatus.Running)))Assert.Equal(status,TaskRunEvent.ParseStatus(TaskRunEvent.Wire(status)));
     }
-    [Fact] public void DynamicTaskLocaleKeysExistAndTasksPageSitsBetweenConnectionsAndLogs()
+    [Fact] public void DynamicTaskLocaleKeysExistAndMainWindowIsTopBarPlusTaskQueue()
     {
         var text=new MiniDesk.Core.Localization.Text();
         var keys=TaskTemplates.ToolTypes.SelectMany(t=>new[]{"TaskTool_"+t,"TaskTemplate_"+t})
@@ -244,10 +248,18 @@ public class TaskQueueTests
         while(directory!=null&&!File.Exists(Path.Combine(directory.FullName,"MiniDesk.sln")))directory=directory.Parent;
         string app=Path.Combine(directory!.FullName,"src","MiniDesk.App");
         string xaml=File.ReadAllText(Path.Combine(app,"MainWindow.xaml"));
-        Assert.Equal(["Workbench","Connections","Tasks","Logs","Settings"],System.Text.RegularExpressions.Regex.Matches(xaml,@"<ListBoxItem [^>]*ToolTip=""\{l:Tr (\w+)\}""").Select(m=>m.Groups[1].Value));
-        foreach(var (view,index) in new[]{("DesktopView",0),("ConnectionsView",1),("TasksView",2),("LogsView",3),("SettingsView",4)})
-            Assert.Matches($@"<views:{view}[^\n]*SelectedIndex,ElementName=Sidebar}}"" Value=""{index}""",xaml);
-        Assert.Contains("()=>Navigate(4),()=>Navigate(3),RequestExit",File.ReadAllText(Path.Combine(app,"MainWindow.xaml.cs")));   // tray: settings, logs
+        // Phase 6D: no sidebar or pages; a 48 px top bar above the task queue.
+        foreach(string gone in new[]{"Sidebar","NavigationToggle","ListBoxItem","DesktopView","ConnectionsView","LogsView","SettingsView"})Assert.DoesNotContain(gone,xaml);
+        Assert.Contains("<views:TasksView x:Name=\"TasksPage\" Margin=\"14,12,14,12\"/>",xaml);
+        Assert.Matches(@"<Border x:Name=""TopBar"" DockPanel.Dock=""Top"" Height=""48"" Background=""\{DynamicResource NavigationBrush\}""",xaml);
+        Assert.Contains("MinWidth=\"800\"",xaml);
+        foreach(string name in new[]{"ConnectionPillButton","ConnectionSelectorButton","EditConnectionButton","MoreConnectionButton","NewConnectionButton","StartQueueButton","SkipButton","StopButton","SettingsButton","DisconnectMenuItem","DuplicateMenuItem","SetDefaultMenuItem","DeleteMenuItem"})
+            Assert.Contains($"x:Name=\"{name}\"",xaml);
+        foreach(string view in new[]{"DesktopView","ConnectionsView","LogsView","SettingsView"})Assert.False(File.Exists(Path.Combine(app,"Views",view+".xaml")),view+" should be deleted");
+        Assert.DoesNotContain("ReturnButton",File.ReadAllText(Path.Combine(app,"Views","DesktopWindow.xaml")));
+        // Tray: Settings opens the General tab, Logs the Logs & Diagnostics tab.
+        Assert.Contains("()=>OpenSettings(SettingsWindow.GeneralTabIndex),()=>OpenSettings(SettingsWindow.LogsTabIndex),RequestExit",File.ReadAllText(Path.Combine(app,"MainWindow.xaml.cs")));
+        Assert.Contains("GeneralTabIndex=0,LogsTabIndex=1,AboutTabIndex=2",File.ReadAllText(Path.Combine(app,"Views","SettingsWindow.xaml.cs")));
     }
     [Fact] public void DiagnosticsRedactRunnerTokenCiphertextAndHashes()
     {

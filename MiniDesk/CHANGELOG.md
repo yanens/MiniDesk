@@ -1,6 +1,133 @@
 # Changelog
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-13: Phase 6C — Tasks page layout, Tool config removed
+## 0.6.0 — 2026-12-15
+
+First full release combining the P5 standard multi-connection RDP workbench and the complete Phase 6 feature set (6A–6F):
+
+- **Fluent 2 UI & Standalone RDP Windows (6D / 6E):**
+  - Replaced the 5-page sidebar with a compact 48 px top bar (quick connection pill, switcher, Edit/More/New, Start/Skip/Stop queue, Settings) over a full-height task workspace.
+  - Right-hand 3-tab workspace defaults to **Execution log**, alongside **Task settings** and **Game accounts**.
+  - Every RDP connection opens in its own standalone window with a 6 px / 1 px narrow frame (0 in fullscreen) and a 3-choice close prompt (**Minimize (keep running)**, **Disconnect**, **Cancel**) supporting background rendering with `RemoteDesktop_SuppressWhenMinimized = 2`.
+  - Dedicated **Connection editor** and 3-tab **Settings** window (General, Logs & Diagnostics, Updates & About) in Light, Dark, and System themes across `zh-CN`, `ja-JP`, and `en-US` (405 keys in parity).
+- **Manual Task Queue & Companion Runner (6A / 6B / 6C):**
+  - Manual sequential runner for BetterGI, March7th Assistant, ZZZ OneDragon, MaaPetit, and custom scripts (`tools/daily-orchestrator/orchestrator.py --serve` on loopback `127.0.0.1:28766` with Job Object process-tree cleanup, UTF-8/GBK decoding, and `process_exit` / `log_pattern` completion).
+  - Duplicate tasks for running multiple accounts of the same game; DPAPI-protected game account capture and automatic pre-step switching (`genshin_cn`, `hsr_cn`, `zzz_os`, `petit_cn`).
+- **3D Mouse Bridge & Configurable Hotkey (P5 / 6F):**
+  - Foreground-only Raw Input capture streaming relative mouse deltas to `tools/mouse-receiver`, plus remote system-key forwarding (`Alt+Tab` / `Win`) and toolbar **Remote keys** (`SendKeys`).
+  - Global configurable 3D Mouse toggle shortcut in **Settings › General › Shortcuts** (default **`Alt+F12`**) with interactive key recorder, conflict warning, live apply, and toolbar label display.
+- **Packaging & Release Metadata:**
+  - Unified `0.6.0` version across `Directory.Build.props`, `ProductViewModel`, `app.manifest`, `MiniDesk.iss`, release metadata scripts, and `.github/workflows/release.yml`.
+
+### Detailed Phase 6 milestones (included in 0.6.0)
+
+#### Phase 6F (2026-12-15) — Configurable 3D mouse shortcut (default Alt+F12)
+
+**Changed: 3D mouse toggle shortcut**
+- The shortcut is no longer fixed to Ctrl+Alt+G. It is set in **Settings › General › Shortcuts** and defaults to **Alt+F12**.
+- The recorder box: click it and press the new shortcut. Esc cancels, Backspace or Delete clears it. **Default (Alt+F12)** and **Clear** buttons sit beside it.
+- Only safe combinations are accepted:
+  - F1–F12, except Alt+F4, F11 alone (fullscreen) and F12 alone (reserved by Windows);
+  - letters, digits and `` ` - = [ ] `` only with Ctrl or Alt;
+  - never the Win key.
+- Saving applies the new shortcut to every open remote desktop window at once.
+- The shortcut still works only while a remote desktop window is the active window. Ctrl+Alt+Left/Right still always leaves 3D mouse capture.
+
+**New: the toolbar shows the shortcut**
+- The 3D mouse button in the remote desktop toolbar and the fullscreen bar now reads "3D Mouse (Alt+F12)", and its tooltip names the shortcut.
+- If another program already owns the shortcut, the tooltip says so, and the log gets one warning line with the Win32 error. It used to fail silently.
+
+**Settings file:** `settings.json` stays schema 3.
+- A file without `"shortcuts"` loads with Alt+F12.
+- An empty value means no shortcut.
+- An invalid value fails validation.
+
+**Verification**
+- Release build with `-warnaserror`: 0 warnings, 0 errors.
+- .NET tests: 295 + 6, including new hotkey parsing and settings round-trip tests, real `RegisterHotKey` arm, switch and conflict tests, and recorder and toolbar checks in both themes.
+- Python tests: 79 + 19.
+- `Check-Source.ps1` and `Verify-Icons.py` pass.
+- `CompositionTests.cs` is unchanged.
+- Locales: 405 keys each.
+- Not tried in the running app: pressing Alt+F12 in a live RDP window.
+
+#### Phase 6E (2026-12-15) — Execution log tab, account picker fix, minimize and keep running
+
+**Changed: Tasks page**
+- The run log moved from the bottom pane into the right-hand tabs as the first, default tab, **Execution log**. The task list and the log now use the full height.
+- The tabs are **Execution log**, **Task settings** and **Game accounts**.
+  - Starting a queue or a step shows **Execution log**.
+  - **Add** and **Duplicate** show **Task settings**.
+  - Selecting a task keeps the current tab.
+- The log scrolls to the newest line as lines arrive and when you return to the tab. **Copy** and **Clear display** are in its header.
+- The bottom log splitter and the collapse button are gone. `logPaneHeight` in `tasks.json` still loads and is saved unchanged.
+- **Task settings** now uses the full tab width instead of a centered column.
+
+**Fixed: the game account picker was blank after accounts loaded**
+- The task list showed `Tool · yan`, but the picker was empty.
+- Cause: when the account list arrived, the picker's placeholder entry "Unknown (id)" was removed and a new entry was added. WPF then lost the selection.
+- Entries are now matched by id and renamed in place, also on language change. The picker shows the account name, and the task does not look edited.
+
+**New: Minimize (keep running) for remote desktop windows**
+- Closing a connected remote desktop window now offers three choices:
+  - **Minimize (keep running)** (default): the session stays connected and keeps rendering, so background game automation continues. This needs `RemoteDesktop_SuppressWhenMinimized = 2` on this PC.
+  - **Disconnect**: pauses the remote graphics.
+  - **Cancel**.
+- Neither choice signs out the remote account.
+- Minimizing leaves fullscreen first and always releases the 3D mouse. Clicking the connection pill in the top bar restores the window.
+
+**Verification**
+- Release build with `-warnaserror`: 0 warnings, 0 errors.
+- .NET tests: 251 + 6. The account test reproduces the live race: placeholder first, then the label `yan`, with the same selected entry and no unsaved edit. With the old remove-and-add update it fails.
+- Python tests: 79 + 19.
+- `Check-Source.ps1` and `Verify-Icons.py` pass.
+- `CompositionTests.cs` is unchanged.
+- Locales: 389 keys each.
+- Not tried in the running app: the minimize prompt and live RDP rendering while minimized were not tested.
+
+#### Phase 6D (2026-12-15) — Fluent UI overhaul (no sidebar, top bar, standalone windows)
+
+**Changed: main window**
+- The left sidebar and its five pages (Workbench, Connections, Tasks, Logs, Settings) are gone. The main window is a 48 px top bar above the task queue.
+- Top bar, left: MiniDesk icon and name, then the quick connection strip:
+  - a pill with a status dot and the connection name (click: open its window and connect);
+  - a connection switcher (shown with more than one connection);
+  - **Edit**, **More** (Disconnect, Duplicate, Set as Default, Delete) and **New**.
+- Top bar, right: **Start queue**, **Skip**, **Stop**, and **Settings**.
+- Tray: **Settings** opens Settings › General, the logs item opens Settings › Logs & Diagnostics, **Connect default** opens the default connection's own window.
+- The first task is selected when the queue loads; it does not count as an unsaved edit.
+
+**Changed: remote desktops always open in their own window**
+- Each connection has one standalone window (its own taskbar entry, no owner). There is no embedded desktop and no move between tab and window, so the **Return** button is gone.
+- Kept: the 6 px / 1 px frame (none in fullscreen), scaling menu, remote keys, 3D mouse, view-only, F11/Esc fullscreen, reconnect/disconnect, saved window position and the logon screen display.
+- Closing the window (X) asks first when connected, then disconnects. It never signs out the remote account.
+
+**New: connection editor and Settings window**
+- **Edit** / **New** open a connection editor (640×660, resizable). Cards: General & Endpoint, Credentials, Display, Input & Audio, 3D Mouse Bridge, Security. **Save** stays at the bottom; the editor closes only after a valid save. Cancel/Esc ask before dropping changes.
+- **Settings** is one window with three tabs:
+  - **General**: theme, language, window behavior, startup.
+  - **Logs & Diagnostics**: log options, the live log viewer, open the log folder, export diagnostics.
+  - **Updates & About**: version, updates, system information.
+- The sidebar option "expanded navigation" is no longer shown. It stays in `settings.json` so existing files load and save unchanged.
+
+**Changed: Tasks**
+- The task status is a tinted pill: green done, blue running, red failed or timed out, grey ready.
+- The log pane is 200 px high by default (still 72–480 px, collapsible). A new **Copy** button copies the whole task log.
+- Game account names load in the background after a successful **Test connection**, and when a companion-runner queue starts or ends.
+- New BetterGI tasks finish when BetterGI prints `一条龙和配置组任务结束` (completion: log pattern, no log file). Saved tasks in `tasks.json` are not changed.
+
+**Changed: look**
+- Darker dark theme; tinted badge colors in both themes; 6 px corners; 32 px controls; 28 px toolbar controls.
+- Texts for the removed pages were deleted and new ones added; English, Chinese and Japanese have the same 388 keys.
+
+**Verification**
+- Release build with `-warnaserror`: 0 warnings, 0 errors.
+- .NET tests: 251 + 6. They now check the top bar layout, the standalone window frame, the editor and Settings windows in both themes, the BetterGI template and the 200 px default.
+- Python tests: 79 + 19.
+- `Check-Source.ps1` and `Verify-Icons.py` pass.
+- `CompositionTests.cs` is unchanged.
+- Not tried in the running app: no live RDP connection or game run was made.
+
+#### Phase 6C (2026-12-13) — Tasks page layout, Tool config removed
 
 **Fixed: "Discard unsaved changes?" appeared after selecting a task without editing it**
 - Cause: the account picker got a new list on every refresh. WPF then set its selection to empty, which cleared the task's account in the editor, so the task looked edited.
@@ -26,7 +153,7 @@
 - `Check-Source.ps1` and `Verify-Icons.py` pass.
 - The new layout was not tried in the running app.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-13: Phase 6B fix — several accounts of one game
+#### Phase 6B fix (2026-12-13) — several accounts of one game
 
 **Fixed: adding a second task for the same game could overwrite the first one**
 - Clicking another task while a new task was unsaved silently dropped the draft. A later **Save** then changed the task that was selected instead. Now, switching tasks, choosing **Add** or choosing **Duplicate** with unsaved changes asks before discarding them.
@@ -52,7 +179,7 @@
 - `Check-Source.ps1` and `Verify-Icons.py` pass.
 - The new behaviour was not clicked through in the running app.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-13: Phase 6B game accounts and tool settings
+#### Phase 6B (2026-12-13) — game accounts and tool settings
 
 **New: Game accounts** (Tasks → **Game accounts** tab, and `accounts_*` in the companion runner)
 - Save the account a game is signed in with, then switch between saved accounts. Supported: `genshin_cn`, `hsr_cn`, `zzz_os`, `petit_cn`.
@@ -100,7 +227,7 @@
   - `Check-Source.ps1`, `Verify-Icons.py` and the example dry-run.
 - Tests use a fake registry and temporary folders; one DPAPI round trip runs in memory only. No real game account was captured or switched, and no live tool run was done.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-13: Phase 6A hotfix (first live test)
+#### Phase 6A hotfix (2026-12-13) — first live test
 
 **Fixed: a BetterGI task stayed "Running" and never started the game**
 - The template had no arguments, so BetterGI only opened its window. All four templates now carry launch settings checked (read-only) against the installed tools and OK-Manager's queue definitions:
@@ -127,7 +254,7 @@
 - **Local mode** still does not follow processes that outlive the launched root process.
 - **Verification:** automated gates only. No live run of any tool was done here.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-13: Phase 6A manual task queue
+#### Phase 6A (2026-12-13) — manual task queue
 
 **New: Tasks page (计划执行), between Connections and Logs**
 - A manual queue of game automation tools that run one at a time.
@@ -193,7 +320,7 @@
   - real game shutdown;
   - auto view-only on a live RDP session.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-10: remote system keys
+#### Remote system keys (2026-12-10)
 
 **Fixed: Alt+Tab, Win and Win+D acted on this computer instead of the remote session**
 - **Root cause.** `RawMouseCaptureControl` registered keyboard Raw Input (usage 0x01/0x06) to watch for Ctrl+Alt+G. Raw Input registrations are per process, so this replaced the RDP control's own registration whenever MiniDesk was in the foreground.
@@ -243,7 +370,7 @@
 - `Check-Source.ps1`, `Verify-Icons.py`, three-locale parity (227 keys) and the 19 receiver tests pass.
 - **Not verified live:** Alt+Tab, Win and Win+D in a real 127.0.0.2 session, and the Remote Keys menu against a live server.
 
-## Unreleased (still 0.5.0-preview.1) — 2026-12-09: live-test fixes + 3D relative mouse bridge
+#### Live-test fixes + 3D relative mouse bridge (2026-12-09)
 
 **Fixed after the live tests on 127.0.0.2**
 - **The logon screen was hidden until `LoginComplete`.** A `prompt`-mode connection showed the black placeholder until winlogon timed out (`Disconnected=2`, `ExtendedDisconnectReason=12`).

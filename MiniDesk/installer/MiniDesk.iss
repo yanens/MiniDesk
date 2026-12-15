@@ -5,12 +5,18 @@
 #ifndef ReleaseDir
   #error Supply /DReleaseDir with the release directory
 #endif
+#ifndef AppVersion
+  #define AppVersion "0.6.0"
+#endif
+#ifndef FileVersion
+  #define FileVersion "0.6.0.0"
+#endif
 [Setup]
 AppId={{EA5C7018-A5ED-421E-89EE-DC6CC82A4A4D}
 AppName=MiniDesk
-AppVersion=0.4.1-preview.3
-AppVerName=MiniDesk 0.4.1-preview.3 (unsigned preview)
-VersionInfoVersion=0.4.1.2
+AppVersion={#AppVersion}
+AppVerName=MiniDesk {#AppVersion}
+VersionInfoVersion={#FileVersion}
 DefaultDirName={localappdata}\Programs\MiniDesk
 DefaultGroupName=MiniDesk
 PrivilegesRequired=lowest

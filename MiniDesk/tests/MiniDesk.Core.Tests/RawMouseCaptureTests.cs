@@ -1,4 +1,5 @@
 using System.Drawing;
+using MiniDesk.Core.Input;
 using MiniDesk.Windows.Input;
 using Xunit;
 namespace MiniDesk.Core.Tests;
@@ -27,10 +28,10 @@ public class RawMouseCaptureTests
         try
         {
             Assert.Equal(Size.Empty,capture.Size);Assert.False(capture.TabStop);
-            // Ctrl+Alt+G is a RegisterHotKey; it may be owned by another program on this machine (fail-soft).
-            bool armed=capture.Arm();
+            // The toggle (default Alt+F12) is a RegisterHotKey; it may be owned by another program on this machine (fail-soft).
+            bool armed=capture.Arm(HotkeyGesture.Default);
             Assert.Equal(armed,capture.IsArmed);
-            Assert.Equal(armed,capture.Arm());                       // idempotent; no retry loop after a failure
+            Assert.Equal(armed,capture.Arm(HotkeyGesture.Default));  // idempotent; no retry loop after a failure
             AssertNoKeyboardRawInput();                              // never replaces the RDP control's keyboard registration
             Assert.False(RawMouseCaptureControl.RawInput.Register(RawMouseCaptureControl.RawInput.UsageKeyboard,capture.Handle));
             AssertNoKeyboardRawInput();
@@ -74,13 +75,55 @@ public class RawMouseCaptureTests
         form.Controls.Add(first);form.Controls.Add(second);form.Show();
         try
         {
-            if(!first.Arm())return;                    // Ctrl+Alt+G owned elsewhere on this machine: nothing to transfer
-            Assert.True(second.Arm());                 // takes over the single registration (first unregisters)
+            if(!first.Arm(HotkeyGesture.Default))return;   // Alt+F12 owned elsewhere on this machine: nothing to transfer
+            Assert.True(second.Arm(HotkeyGesture.Default));  // takes over the single registration (first unregisters)
             Assert.False(first.IsArmed);Assert.True(second.IsArmed);
             second.Disarm();Assert.False(second.IsArmed);
-            Assert.True(first.Arm());                  // free again after Disarm
+            Assert.True(first.Arm(HotkeyGesture.Default));   // free again after Disarm
             AssertNoKeyboardRawInput();
         }
         finally {first.Disarm();second.Disarm();form.Hide();}
+    });
+    static HotkeyGesture Gesture(string text)=>HotkeyGesture.TryParse(text,out var g,out _)&&g!=null?g:throw new ArgumentException(text);
+    /// <summary>The registration really belongs to nobody: a plain window can take it (then gives it back).</summary>
+    static bool IsFree(nint probe,HotkeyGesture gesture)
+    {
+        if(!RawMouseCaptureControl.Native.RegisterHotKey(probe,0x7001,gesture.Modifiers|0x4000,gesture.VirtualKey))return false;
+        Assert.True(RawMouseCaptureControl.Native.UnregisterHotKey(probe,0x7001));return true;
+    }
+    [Fact,Trait("Category","WindowsInteractive")]
+    public async Task ArmSwitchesGesturesWithoutLeakingAndNullDisarms()=>await RunSta(()=>
+    {
+        using var form=new System.Windows.Forms.Form{ShowInTaskbar=false,StartPosition=System.Windows.Forms.FormStartPosition.Manual,Location=new(-32000,-32000)};
+        using var capture=new RawMouseCaptureControl();using var probe=new System.Windows.Forms.Panel();
+        form.Controls.Add(capture);form.Controls.Add(probe);form.Show();
+        HotkeyGesture first=HotkeyGesture.Default,next=Gesture("Ctrl+Alt+Shift+F9");
+        try
+        {
+            if(!capture.Arm(first))return;                      // Alt+F12 owned elsewhere on this machine
+            Assert.Equal(first,capture.ArmedGesture);Assert.Equal(0,capture.LastArmError);Assert.False(capture.ArmFailed);
+            if(capture.Arm(next))
+            {
+                Assert.Equal(next,capture.ArmedGesture);
+                Assert.True(IsFree(probe.Handle,first),"the previous gesture stayed registered after switching");
+            }
+            Assert.False(capture.Arm(null));                    // disabled: unregisters, no error
+            Assert.False(capture.IsArmed);Assert.Null(capture.ArmedGesture);Assert.Equal(0,capture.LastArmError);Assert.False(capture.ArmFailed);
+            Assert.True(IsFree(probe.Handle,first));Assert.True(IsFree(probe.Handle,next));
+
+            // Conflict: another window owns the combination → fail-soft with the Win32 error, no retry of the same gesture.
+            Assert.True(RawMouseCaptureControl.Native.RegisterHotKey(probe.Handle,0x7002,first.Modifiers|0x4000,first.VirtualKey));
+            try
+            {
+                Assert.False(capture.Arm(first));
+                Assert.True(capture.ArmFailed);Assert.NotEqual(0,capture.LastArmError);
+                Assert.False(capture.Arm(first));Assert.True(capture.ArmFailed);
+                if(capture.Arm(next)){Assert.False(capture.ArmFailed);Assert.Equal(0,capture.LastArmError);}   // a different gesture is tried at once
+                capture.Disarm();Assert.Equal(0,capture.LastArmError);Assert.False(capture.ArmFailed);
+            }
+            finally {RawMouseCaptureControl.Native.UnregisterHotKey(probe.Handle,0x7002);}
+            AssertNoKeyboardRawInput();
+        }
+        finally {capture.Disarm();form.Hide();}
     });
 }

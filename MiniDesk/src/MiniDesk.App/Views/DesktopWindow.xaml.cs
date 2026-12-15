@@ -7,10 +7,11 @@ using MiniDesk.App.Services;
 using MiniDesk.App.ViewModels;
 namespace MiniDesk.App.Views;
 
-/// <summary>Detached window for exactly one connection. Closing it returns the connection to a main-window tab.</summary>
+/// <summary>Standalone (unowned) window for exactly one connection. Its X asks the session to close: confirm when connected,
+/// then disconnect only (never sign out). The window only really closes through CloseOwnedDisplay.</summary>
 public partial class DesktopWindow : Window
 {
-    public event Action? ReturnRequested;
+    public event Action? CloseRequested;
     public event Action? FocusDesktopRequested;
     public Func<bool>? RemoteHasKeyboardFocus {get;set;}
     bool terminating;
@@ -18,7 +19,7 @@ public partial class DesktopWindow : Window
     {
         InitializeComponent();
         SourceInitialized+=(_,_)=>AppearanceService.ApplyTitleBar(this);
-        Closing+=(_,e)=>{if(!terminating){e.Cancel=true;ReturnRequested?.Invoke();}};
+        Closing+=(_,e)=>{if(!terminating){e.Cancel=true;CloseRequested?.Invoke();}};
         Activated+=(_,_)=>Dispatcher.BeginInvoke(DispatcherPriority.Input,TryRestoreRemoteFocus);
         PreviewKeyDown+=(_,e)=>
         {

@@ -33,8 +33,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: MiniDesk-release-unsigned
-          path: MiniDesk/artifacts/P4.1/release/*
-      - name: Create draft preview release for review
+          path: MiniDesk/artifacts/current/release/*
+      - name: Create draft release for review
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" artifacts/P4.1/release/* --verify-tag --draft --prerelease --title "MiniDesk $env:GITHUB_REF_NAME (unsigned preview)" --notes-file CHANGELOG.md
+        run: gh release create "$env:GITHUB_REF_NAME" artifacts/current/release/* --verify-tag --draft --title "MiniDesk $env:GITHUB_REF_NAME" --notes-file CHANGELOG.md

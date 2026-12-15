@@ -2,26 +2,18 @@
  <UserControl.Resources>
   <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Margin" Value="0,8,0,2"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></Style>
   <Style x:Key="TaskDot" TargetType="Ellipse"><Setter Property="Width" Value="8"/><Setter Property="Height" Value="8"/><Setter Property="Fill" Value="{DynamicResource MutedBrush}"/><Setter Property="VerticalAlignment" Value="Center"/><Style.Triggers><DataTrigger Binding="{Binding StatusKind}" Value="connected"><Setter Property="Fill" Value="{DynamicResource SuccessBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="working"><Setter Property="Fill" Value="{DynamicResource AccentBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="failed"><Setter Property="Fill" Value="{DynamicResource ErrorBrush}"/></DataTrigger></Style.Triggers></Style>
+  <!-- Status pill: soft tinted background + dot + label (green done, blue running, red failed/timeout, neutral ready) -->
+  <Style x:Key="StatusBadge" TargetType="Border"><Setter Property="Background" Value="{DynamicResource NeutralBadgeBrush}"/><Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="7,1,8,1"/><Style.Triggers><DataTrigger Binding="{Binding StatusKind}" Value="connected"><Setter Property="Background" Value="{DynamicResource SuccessBadgeBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="working"><Setter Property="Background" Value="{DynamicResource AccentBadgeBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="failed"><Setter Property="Background" Value="{DynamicResource ErrorBadgeBrush}"/></DataTrigger></Style.Triggers></Style>
+  <Style x:Key="BadgeText" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/><Style.Triggers><DataTrigger Binding="{Binding StatusKind}" Value="connected"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="working"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/></DataTrigger><DataTrigger Binding="{Binding StatusKind}" Value="failed"><Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/></DataTrigger></Style.Triggers></Style>
   <Style x:Key="ToolbarGlyphButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="7,4"/><Setter Property="Margin" Value="0,0,4,0"/></Style>
   <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="{DynamicResource RadiusMedium}"/><Setter Property="Padding" Value="10"/></Style>
   <Style x:Key="CardHeader" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/></Style>
   <Style x:Key="CountBadge" TargetType="Border"><Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}"/><Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="7,1"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
  </UserControl.Resources>
  <Grid x:Name="Page" DataContext="{Binding Tasks}">
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="200"/><RowDefinition Height="Auto"/><RowDefinition x:Name="LogRow" Height="160" MinHeight="72" MaxHeight="480"/></Grid.RowDefinitions>
-
-  <!-- Row 0: page header and queue controls -->
-  <DockPanel Margin="0,0,0,12">
-   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-    <Button x:Name="StartQueueButton" Content="{l:Tr TaskStartQueue}" Command="{Binding StartQueueCommand}" Style="{StaticResource PrimaryButton}" ToolTip="{l:Tr TaskStartQueueTooltip}"/>
-    <Button Command="{Binding SkipCommand}" ToolTip="{l:Tr TaskSkipCurrent}" AutomationProperties.Name="{l:Tr TaskSkipCurrent}"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconSkipForward}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskSkipCurrent}" Margin="6,0,0,0"/></StackPanel></Button>
-    <Button Command="{Binding StopCommand}" Style="{StaticResource DestructiveButton}" ToolTip="{l:Tr TaskStop}" AutomationProperties.Name="{l:Tr TaskStop}" Margin="0"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconStop}" Style="{StaticResource Glyph}" Width="14" Height="14"/><TextBlock Text="{l:Tr TaskStop}" Margin="6,0,0,0"/></StackPanel></Button>
-   </StackPanel>
-   <StackPanel VerticalAlignment="Center"><TextBlock Text="{l:Tr TasksTitle}" Style="{StaticResource PageTitle}" Margin="0"/><TextBlock Text="{l:Tr TasksSubtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{l:Tr TasksSubtitle}"/></StackPanel>
-  </DockPanel>
-
-  <!-- Row 1: queue card | splitter | detail tabs -->
-  <Grid x:Name="Workspace" Grid.Row="1">
+  
+  <!-- Full height: queue card | splitter | detail tabs (Execution log, Task settings, Game accounts). Start / Skip / Stop live in the main window top bar. -->
+  <Grid x:Name="Workspace">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="ListColumn" Width="290" MinWidth="220" MaxWidth="460"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="420"/></Grid.ColumnDefinitions>
    <Border x:Name="QueueCard" Style="{StaticResource Card}">
     <DockPanel>
@@ -43,7 +35,7 @@
        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource NavigationItem}"><Setter Property="Height" Value="60"/></Style></ListBox.ItemContainerStyle>
        <ListBox.ItemTemplate><DataTemplate><DockPanel>
         <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Enabled}" IsEnabled="{Binding DataContext.CanEdit,ElementName=Page}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="{l:Tr TaskEnabled}" AutomationProperties.Name="{l:Tr TaskEnabled}"/>
-        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0"><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Ellipse Style="{StaticResource TaskDot}" Margin="0,0,6,0"/><TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}"/></StackPanel><TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}" HorizontalAlignment="Right"/></StackPanel>
+        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0"><Border x:Name="StatusBadge" Style="{StaticResource StatusBadge}" HorizontalAlignment="Right"><StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource TaskDot}" Width="6" Height="6" Margin="0,0,5,0"/><TextBlock Text="{Binding StatusText}" Style="{StaticResource BadgeText}"/></StackPanel></Border><TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}" HorizontalAlignment="Right" Margin="0,2,2,0"/></StackPanel>
         <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/><TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Subtitle}"/><TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/></StackPanel>
        </DockPanel></DataTemplate></ListBox.ItemTemplate>
       </ListBox>
@@ -53,6 +45,21 @@
    </Border>
    <GridSplitter x:Name="ListSplitter" Grid.Column="1" Style="{StaticResource VerticalSplitter}" Margin="2,0" ToolTip="{l:Tr TaskListSplitter}" AutomationProperties.Name="{l:Tr TaskListSplitter}"/>
    <TabControl x:Name="DetailTabs" Grid.Column="2" SelectedIndex="{Binding SelectedTab}" AutomationProperties.Name="{l:Tr TasksTitle}">
+    <TabItem x:Name="ExecutionLogTab" Header="{l:Tr TaskTabLog}" AutomationProperties.Name="{l:Tr TaskTabLog}">
+     <Border x:Name="LogCard" Style="{StaticResource Card}" Margin="0,0,8,0" Padding="12,10">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" MinHeight="26">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+         <Button x:Name="CopyLogButton" Command="{Binding CopyLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0,0,4,0" ToolTip="{l:Tr TaskCopyLogTooltip}" AutomationProperties.Name="{l:Tr TaskCopyLog}"><StackPanel Orientation="Horizontal"><Path Data="{StaticResource IconCopy}" Style="{StaticResource Glyph}" Width="12" Height="12"/><TextBlock Text="{l:Tr TaskCopyLog}" Margin="6,0,0,0"/></StackPanel></Button>
+         <Button Content="{l:Tr ClearDisplay}" Command="{Binding ClearLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center"><TextBlock Text="{l:Tr TaskLog}" Style="{StaticResource CardHeader}"/><Border Style="{StaticResource CountBadge}" ToolTip="{l:Tr TaskLogLines}"><TextBlock Text="{Binding LogLines.Count}" Style="{StaticResource Caption}"/></Border></StackPanel>
+        <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,8,0" ToolTip="{Binding Status}" Foreground="{DynamicResource MutedBrush}"/>
+       </DockPanel>
+       <ListBox x:Name="LogList" ItemsSource="{Binding LogLines}" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="{l:Tr TaskLog}" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+      </DockPanel>
+     </Border>
+    </TabItem>
     <TabItem x:Name="TaskSettingsTab" Header="{l:Tr TaskTabSettings}" AutomationProperties.Name="{l:Tr TaskTabSettings}">
      <DockPanel>
       <!-- Sticky action bar: always visible without scrolling -->
@@ -62,7 +69,7 @@
         <TextBlock x:Name="EditorFeedbackText" Text="{Binding EditorFeedback}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding HasEditorFeedback,Converter={StaticResource BoolVisibility}}"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/><Style.Triggers><DataTrigger Binding="{Binding EditorFeedbackIsError}" Value="True"><Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
        </StackPanel>
       </Border>
-      <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto"><StackPanel MaxWidth="760" HorizontalAlignment="Stretch" Margin="0,0,8,12">
+      <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="EditorStack" HorizontalAlignment="Stretch" Margin="0,0,8,12">
        <TextBlock Text="{l:Tr TaskNoSelection}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="4,4,4,0" Visibility="{Binding NoSelection,Converter={StaticResource BoolVisibility}}"/>
        <GroupBox x:Name="TaskEditor" Header="{l:Tr TaskEditorSection}" Style="{StaticResource SettingsGroup}" Margin="0" Visibility="{Binding HasSelection,Converter={StaticResource BoolVisibility}}"><StackPanel IsEnabled="{Binding CanEdit}">
         <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -157,22 +164,5 @@
    </TabControl>
   </Grid>
 
-  <!-- Row 2: drag to resize the log; Row 3: log card (collapses to its header) -->
-  <GridSplitter x:Name="LogSplitter" Grid.Row="2" Style="{StaticResource HorizontalSplitter}" Margin="0,2" DragCompleted="LogSplitter_DragCompleted" ToolTip="{l:Tr TaskLogSplitter}" AutomationProperties.Name="{l:Tr TaskLogSplitter}"/>
-  <Border x:Name="LogCard" Grid.Row="3" Style="{StaticResource Card}" Padding="10,6">
-   <DockPanel>
-    <DockPanel DockPanel.Dock="Top" MinHeight="24">
-     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-      <Button x:Name="LogToggleButton" Command="{Binding ToggleLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0,0,4,0" ToolTip="{Binding LogToggleText}" AutomationProperties.Name="{Binding LogToggleText}">
-       <StackPanel Orientation="Horizontal"><Path Width="12" Height="12"><Path.Style><Style TargetType="Path" BasedOn="{StaticResource Glyph}"><Setter Property="Data" Value="{StaticResource IconChevronDown}"/><Style.Triggers><DataTrigger Binding="{Binding LogCollapsed}" Value="True"><Setter Property="Data" Value="{StaticResource IconChevronUp}"/></DataTrigger></Style.Triggers></Style></Path.Style></Path><TextBlock Text="{Binding LogToggleText}" Margin="6,0,0,0"/></StackPanel>
-      </Button>
-      <Button Content="{l:Tr ClearDisplay}" Command="{Binding ClearLogCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" MinHeight="26" Margin="0"/>
-     </StackPanel>
-     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center"><TextBlock Text="{l:Tr TaskLog}" Style="{StaticResource CardHeader}"/><Border Style="{StaticResource CountBadge}" ToolTip="{l:Tr TaskLogLines}"><TextBlock Text="{Binding LogLines.Count}" Style="{StaticResource Caption}"/></Border></StackPanel>
-     <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,8,0" ToolTip="{Binding Status}" Foreground="{DynamicResource MutedBrush}"/>
-    </DockPanel>
-    <ListBox x:Name="LogList" ItemsSource="{Binding LogLines}" Margin="0,6,0,0" FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="{l:Tr TaskLog}" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
-   </DockPanel>
-  </Border>
  </Grid>
 </UserControl>

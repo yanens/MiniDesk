@@ -11,9 +11,10 @@ namespace MiniDesk.Windows.Input;
 /// while capturing: no RIDEV_INPUTSINK, no global hooks. Keyboard Raw Input is never registered: registrations
 /// are per process, so owning usage 0x01/0x06 would replace the RDP control's own keyboard registration and
 /// break system-key redirection (Alt+Tab, Win) to the remote.</item>
-/// <item>Ctrl+Alt+G uses RegisterHotKey on this control, armed by the bridge only while MiniDesk's host window
-/// is the active foreground window, and unregistered on deactivation, view-only, disconnect and dispose. If
-/// another program owns the combination, arming fails soft and the toolbar toggle still works.
+/// <item>The configurable toggle hotkey (default Alt+F12) uses RegisterHotKey on this control, armed by the bridge
+/// only while MiniDesk's host window is the active foreground window, and unregistered on deactivation, view-only,
+/// disconnect and dispose. If another program owns the combination, arming fails soft (LastArmError keeps the
+/// Win32 error) and the toolbar toggle still works.
 /// Ctrl+Alt+Left/Right is the RDP control's own FocusReleased event.</item>
 /// <item>While capturing, SetCapture routes every WM_MOUSE* message here, where it is swallowed, so the RDP
 /// control receives no conflicting absolute mouse traffic. The cursor is hidden and confined by ClipCursor to a
@@ -27,53 +28,75 @@ namespace MiniDesk.Windows.Input;
 public sealed class RawMouseCaptureControl : Control
 {
     const int WM_INPUT=0x00FF,WM_SETCURSOR=0x0020,WM_CAPTURECHANGED=0x0215,WM_MOUSEFIRST=0x0200,WM_MOUSELAST=0x020E,WM_HOTKEY=0x0312;
-    const uint MOD_ALT=0x0001,MOD_CONTROL=0x0002,MOD_NOREPEAT=0x4000,VK_G=0x47;
+    const uint MOD_NOREPEAT=0x4000;
     const int HotkeyId=0x4D47;   // 'MG'
     public static readonly TimeSpan HotkeyDebounce=TimeSpan.FromMilliseconds(350);
     static RawMouseCaptureControl? hotkeyOwner,mouseOwner;
     static RawInputDevice? previousMouse;
     long lastHotkey;
     bool stopping,armAttempted;
+    HotkeyGesture? armedGesture,attemptedGesture;
     Rectangle clip;
     public RawMouseCaptureControl()
     {
         SetStyle(ControlStyles.Selectable,false);
         TabStop=false;Size=Size.Empty;Location=Point.Empty;
     }
-    /// <summary>Ctrl+Alt+G is registered for this control.</summary>
+    /// <summary>The toggle hotkey is registered for this control.</summary>
     public bool IsArmed=>ReferenceEquals(hotkeyOwner,this);
+    /// <summary>The registered gesture (null when not armed).</summary>
+    public HotkeyGesture? ArmedGesture=>IsArmed?armedGesture:null;
+    /// <summary>Win32 error of the last failed RegisterHotKey (0 after success or Disarm).</summary>
+    public int LastArmError {get;private set;}
+    /// <summary>The last arm attempt failed because RegisterHotKey refused it (usually: another program owns the combination).</summary>
+    public bool ArmFailed=>armAttempted&&!IsArmed&&LastArmError!=0;
     public bool IsCapturing=>ReferenceEquals(mouseOwner,this);
     public Rectangle ClipRectangle=>clip;
     /// <summary>Relative events from the physical mouse while capturing (UI thread).</summary>
     public event Action<MouseBridgePacket>? MouseInput;
-    /// <summary>Ctrl+Alt+G, debounced (UI thread).</summary>
+    /// <summary>The toggle hotkey, debounced (UI thread).</summary>
     public event Action? ToggleRequested;
     /// <summary>Capture must end because mouse capture was lost (UI thread). Capture is already released.</summary>
     public event Action<string>? CaptureLost;
 
     /// <summary>
-    /// Registers Ctrl+Alt+G for this control. Call only while the host window is the active foreground window.
-    /// Fail-soft: returns false (and does not retry until <see cref="Disarm"/>) when the combination is taken.
+    /// Registers <paramref name="gesture"/> for this control. Call only while the host window is the active foreground window.
+    /// null (shortcut disabled) disarms and returns false. Re-arming the same gesture is a no-op; a different gesture
+    /// replaces the previous registration (capture is kept). Fail-soft: returns false (and does not retry the same
+    /// gesture until <see cref="Disarm"/>) when the combination is taken; <see cref="LastArmError"/> holds the Win32 error.
     /// </summary>
-    public bool Arm()
+    public bool Arm(HotkeyGesture? gesture)
     {
         if(IsDisposed)return false;
+        if(gesture==null){Disarm();LastArmError=0;return false;}
         CreateControl();
-        if(IsArmed)return true;
-        if(armAttempted)return false;
-        armAttempted=true;
+        if(IsArmed&&armedGesture==gesture)return true;
+        if(IsArmed)Unregister();                                        // gesture changed: drop the old one, keep capture
+        if(armAttempted&&attemptedGesture==gesture)return false;        // failed before with this gesture: no retry loop
+        armAttempted=true;attemptedGesture=gesture;
         if(hotkeyOwner is {} other&&!other.IsDisposed)other.Disarm();
-        if(!Native.RegisterHotKey(Handle,HotkeyId,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_G))return false;
-        hotkeyOwner=this;return true;
+        if(!Native.RegisterHotKey(Handle,HotkeyId,gesture.Modifiers|MOD_NOREPEAT,gesture.VirtualKey))
+        {
+            LastArmError=Marshal.GetLastWin32Error();
+            if(LastArmError==0)LastArmError=-1;   // refused without an error code: still a failure
+            return false;
+        }
+        hotkeyOwner=this;armedGesture=gesture;LastArmError=0;return true;
     }
+    void Unregister()
+    {
+        if(!IsArmed)return;
+        hotkeyOwner=null;armedGesture=null;
+        if(IsHandleCreated)_ = Native.UnregisterHotKey(Handle,HotkeyId);
+    }
+    /// <summary>Unregisters the hotkey only (capture, if any, continues): used when the shortcut is disabled or changed while capturing.</summary>
+    public void ReleaseHotkey(){armAttempted=false;attemptedGesture=null;LastArmError=0;Unregister();}
     /// <summary>Ends capture and unregisters the hotkey. Idempotent.</summary>
     public void Disarm()
     {
         StopCapture();
-        armAttempted=false;
-        if(!IsArmed)return;
-        hotkeyOwner=null;
-        if(IsHandleCreated)_ = Native.UnregisterHotKey(Handle,HotkeyId);
+        armAttempted=false;attemptedGesture=null;LastArmError=0;
+        Unregister();
     }
     /// <summary>Begins capture. The caller must already have given keyboard focus to the RDP input window.</summary>
     public bool StartCapture(Rectangle viewportOnScreen)

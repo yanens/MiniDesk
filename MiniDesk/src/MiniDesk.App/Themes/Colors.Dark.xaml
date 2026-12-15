@@ -1,9 +1,9 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-<SolidColorBrush x:Key="AppBackground" Color="#111318"/>
-<SolidColorBrush x:Key="NavigationBrush" Color="#171A20"/>
-<SolidColorBrush x:Key="SurfaceBrush" Color="#1D222A"/>
-<SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#252B35"/>
-<SolidColorBrush x:Key="BorderBrush" Color="#343B46"/>
+<SolidColorBrush x:Key="AppBackground" Color="#0F1117"/>
+<SolidColorBrush x:Key="NavigationBrush" Color="#161922"/>
+<SolidColorBrush x:Key="SurfaceBrush" Color="#1C202B"/>
+<SolidColorBrush x:Key="SecondarySurfaceBrush" Color="#242938"/>
+<SolidColorBrush x:Key="BorderBrush" Color="#2E3545"/>
 <SolidColorBrush x:Key="TextBrush" Color="#F3F4F6"/>
 <SolidColorBrush x:Key="MutedBrush" Color="#A3AAB6"/>
 <SolidColorBrush x:Key="AccentBrush" Color="#60A5FA"/>
@@ -12,4 +12,9 @@
 <SolidColorBrush x:Key="SelectionBrush" Color="#223750"/>
 <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80"/>
 <SolidColorBrush x:Key="ErrorBrush" Color="#F87171"/>
+<!-- Soft tinted pill backgrounds (status badges): text/dot keep the solid brushes above. -->
+<SolidColorBrush x:Key="SuccessBadgeBrush" Color="#1C3A2A"/>
+<SolidColorBrush x:Key="AccentBadgeBrush" Color="#1D3352"/>
+<SolidColorBrush x:Key="ErrorBadgeBrush" Color="#41242A"/>
+<SolidColorBrush x:Key="NeutralBadgeBrush" Color="#2A3040"/>
 </ResourceDictionary>

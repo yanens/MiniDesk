@@ -13,7 +13,7 @@ public sealed partial class TaskQueueStore(string directory)
     public const string DefaultRunnerHost="127.0.0.1";
     public const int DefaultRunnerPort=28766;
     /// <summary>Tasks page log pane height in device-independent pixels (dragged with the splitter).</summary>
-    public const double MinLogPaneHeight=72,MaxLogPaneHeight=480,DefaultLogPaneHeight=160;
+    public const double MinLogPaneHeight=72,MaxLogPaneHeight=480,DefaultLogPaneHeight=200;
     public const int MaxPatternLength=512,MaxPathLength=260,MaxArgs=64,MaxArgLength=1024;
     static readonly string[] Placeholders=["working_dir","date","log_dir","step_id"];
     public string FilePath=>Path.Combine(directory,"tasks.json");

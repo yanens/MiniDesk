@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([string]$OutputRoot)
 $ErrorActionPreference = 'Stop'
-if (!$OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot '../artifacts/P4.1' }
+if (!$OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot '../artifacts/current' }
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output = [IO.Path]::GetFullPath($OutputRoot)
 $stage = Join-Path $output ('staging-' + [Guid]::NewGuid().ToString('N'))
@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Force -Path $brandAssets | Out-Null
 Copy-Item -Path (Join-Path $projectRoot 'assets/icons/*') -Destination $brandAssets
 $documentation=Join-Path $stage 'docs'
 New-Item -ItemType Directory -Force -Path $documentation | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -Filter 'P4*.md' -File | Copy-Item -Destination $documentation
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -Filter '*.md' -File -ErrorAction SilentlyContinue | Copy-Item -Destination $documentation
 $assets=Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'src/MiniDesk.App/obj/project.assets.json') | ConvertFrom-Json
 $licenses=Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null

@@ -16,7 +16,7 @@ using MiniDesk.Core.Tasks;
 using MiniDesk.Windows.Rdp;
 namespace MiniDesk.App.ViewModels;
 
-public sealed class MainViewModel : ObservableObject,IAsyncDisposable
+public sealed class MainViewModel : ObservableObject,IAsyncDisposable,IProductHost
 {
     readonly FileLog log;readonly UserDialogs dialogs;readonly WorkbenchContext context;
     readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
@@ -24,7 +24,7 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(5)};
     readonly ProcessSampler sampler=new();
     readonly SessionPool<RdpSessionController> pool;
-    RdpSessionViewModel? selectedSession;
+    ConnectionProfile? current;
     bool monitoring,visible=true,disposed;
     string details=Text.T("Ready"),systemInfo=Text.T("NotChecked"),hostResources="--",filter="All",logSearch="";
     LogEntry? selectedLog;
@@ -35,21 +35,26 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
         Connections=new(new ConnectionStore(data),log,dialogs);
         pool=new(profile=>new RdpSessionController(profile,SessionLog(profile)),SessionLog);
         Tasks=new(new TaskQueueStore(data),log,dialogs,id=>Sessions.FirstOrDefault(s=>s.Profile.Id==id),()=>Connections.Connections.Select(c=>(c.Id,c.Name)).ToArray(),Path.Combine(data,"task-logs"));
-        Product=new(settings,settingsStore,appearance,log,dialogs,SystemSnapshot,SessionSnapshot);Product.Changed+=Refresh;Text.Current.LanguageChanged+=OnLanguage;
-        LauncherView=new ListCollectionView(Connections.Connections);LauncherView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ConnectionProfile.Group)));
+        Product=new(settings,settingsStore,appearance,log,dialogs,SystemSnapshot,SessionSnapshot);Product.Changed+=Refresh;Product.Changed+=OnProductSaved;Text.Current.LanguageChanged+=OnLanguage;
         LogView=CollectionViewSource.GetDefaultView(Logs);LogView.Filter=o=>o is LogEntry row&&(LogFilter=="All"||row.Level==LogFilter)&&(string.IsNullOrWhiteSpace(LogSearch)||$"{row.Module} {row.Message} {row.ErrorCode}".Contains(LogSearch,StringComparison.CurrentCultureIgnoreCase));log.EntryWritten+=OnLog;
         OpenCommand=new(p=>Open(p as ConnectionProfile));
-        EditCommand=new(p=>{if(p is ConnectionProfile profile){Connections.SelectedConnection=Connections.Connections.FirstOrDefault(c=>c.Id==profile.Id);NavigateRequested?.Invoke(1);}return Task.CompletedTask;});
-        NewConnectionCommand=new(_=>{NavigateRequested?.Invoke(1);if(Connections.NewCommand.CanExecute(null))Connections.NewCommand.Execute(null);return Task.CompletedTask;});
-        ConnectSelectedCommand=new(_=>Open(Connections.SelectedConnection));
+        // Quick connection strip (top bar): acts on CurrentConnection.
+        ConnectCurrentCommand=new(_=>Open(CurrentConnection),_=>CurrentConnection!=null);
+        SelectConnectionCommand=new(p=>{if(p is ConnectionProfile profile)CurrentConnection=profile;return Task.CompletedTask;});
+        DisconnectCurrentCommand=new(_=>{if(CurrentSession is {} s&&s.DisconnectCommand.CanExecute(null))s.DisconnectCommand.Execute(null);return Task.CompletedTask;},_=>CurrentSession?.IsConnected==true);
+        EditCurrentCommand=new(_=>{if(CurrentConnection is {} p)EditorRequested?.Invoke(p);return Task.CompletedTask;},_=>CurrentConnection!=null);
+        NewConnectionCommand=new(_=>{EditorRequested?.Invoke(null);return Task.CompletedTask;},_=>Connections.CanAdd);
+        DuplicateCurrentCommand=new(async _=>{if(CurrentConnection is {} p&&await Connections.DuplicateAsync(p) is {} copy)CurrentConnection=copy;},_=>CurrentConnection!=null&&Connections.CanAdd);
+        SetDefaultCurrentCommand=new(async _=>{if(CurrentConnection is {} p)await Connections.SetDefaultAsync(p);RaiseCurrent();},_=>CurrentConnection!=null&&!IsCurrentDefault);
+        DeleteCurrentCommand=new(async _=>{if(CurrentConnection is {} p&&await Connections.DeleteAsync(p)!=null)CurrentConnection=Connections.DefaultConnection??Connections.Connections.FirstOrDefault();},_=>CurrentConnection!=null&&Connections.Connections.Count>1);
+        OpenSettingsCommand=new(p=>{SettingsRequested?.Invoke(p is int i?i:p is string text&&int.TryParse(text,out int n)?n:0);return Task.CompletedTask;});
         CheckCommand=new(_=>{RefreshSystemInfo();return Task.CompletedTask;});
         ClearLogsCommand=new(_=>{Logs.Clear();return Task.CompletedTask;});
         OpenLogsCommand=new(_=>{Process.Start(new ProcessStartInfo("explorer.exe"){UseShellExecute=true,ArgumentList={log.DirectoryPath}});return Task.CompletedTask;});
         CopyLogCommand=new(_=>{System.Windows.Clipboard.SetText(SelectedLogDetails);return Task.CompletedTask;},_=>SelectedLog!=null);
         DisconnectAllCommand=new(_=>{foreach(var s in Sessions.ToArray())if(s.DisconnectCommand.CanExecute(null))s.DisconnectCommand.Execute(null);return Task.CompletedTask;},_=>Sessions.Any(s=>s.IsConnected));
-        Sessions.CollectionChanged+=(_,_)=>{Raise(nameof(HasSessions));Raise(nameof(ShowLauncher));Refresh();};
-        Connections.ConnectionsChanged+=()=>{LauncherView.Refresh();Raise(nameof(DefaultConnectionName));Tasks.RefreshConnections();};
-        context.MainFullscreen.Changed+=()=>Raise(nameof(IsImmersive));
+        Sessions.CollectionChanged+=(_,_)=>{Raise(nameof(HasSessions));RaiseCurrent();Refresh();};
+        Connections.ConnectionsChanged+=OnConnectionsChanged;
         timer.Tick+=async(_,_)=>await Tick();
     }
     Func<ConnectionProfile,Action<string>> SessionLog=>profile=>message=>log.Write(message.Contains("failed",StringComparison.OrdinalIgnoreCase)||message.Contains("Exception",StringComparison.OrdinalIgnoreCase)?"Error":"Info",$"RDP/{profile.Name}",message);
@@ -57,22 +62,40 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
     public ConnectionsViewModel Connections {get;}
     /// <summary>Tasks page: manual tool queue (companion runner or local). Never starts on its own.</summary>
     public TasksViewModel Tasks {get;}
-    public ListCollectionView LauncherView {get;}
     public ObservableCollection<RdpSessionViewModel> Sessions {get;}=[];
-    public RdpSessionViewModel? SelectedSession
+    public bool HasSessions=>Sessions.Count>0;
+    /// <summary>Connection shown in the top-bar strip (pill, selector, Edit/More). Starts at the default connection.</summary>
+    public ConnectionProfile? CurrentConnection
     {
-        get=>selectedSession;
+        get=>current;
         set
         {
-            if(ReferenceEquals(selectedSession,value))return;
-            if(selectedSession!=null)selectedSession.IsSelected=false;
-            selectedSession=value;if(value!=null)value.IsSelected=true;
-            Raise();Raise(nameof(SessionStatus));
+            var resolved=value==null?null:Connections.Connections.FirstOrDefault(c=>c.Id==value.Id)??value;
+            if(ReferenceEquals(current,resolved))return;
+            current=resolved;RaiseCurrent();
         }
     }
-    public bool HasSessions=>Sessions.Count>0;
-    public bool ShowLauncher=>Sessions.Count==0;
-    public bool IsImmersive=>context.MainFullscreen.IsFullscreen;
+    /// <summary>The open standalone window of the strip's connection, if any.</summary>
+    public RdpSessionViewModel? CurrentSession=>current==null?null:Sessions.FirstOrDefault(s=>s.Id==current.Id);
+    /// <summary>connected | working | failed | idle for the strip's status dot.</summary>
+    public string CurrentStatusKind=>CurrentSession?.StatusKind??"idle";
+    public string CurrentStatusText=>CurrentSession?.StateLabel??Text.T("StateIdle");
+    public string CurrentConnectionName=>current?.Name??"";
+    public bool IsCurrentDefault=>current!=null&&current.Id==Connections.DefaultConnection?.Id;
+    public bool HasMultipleConnections=>Connections.Connections.Count>1;
+    void RaiseCurrent()
+    {
+        foreach(string name in new[]{nameof(CurrentConnection),nameof(CurrentSession),nameof(CurrentStatusKind),nameof(CurrentStatusText),nameof(CurrentConnectionName),nameof(IsCurrentDefault),nameof(HasMultipleConnections)})Raise(name);
+        foreach(var command in new[]{ConnectCurrentCommand,DisconnectCurrentCommand,EditCurrentCommand,NewConnectionCommand,DuplicateCurrentCommand,SetDefaultCurrentCommand,DeleteCurrentCommand})command.Refresh();
+    }
+    void OnConnectionsChanged()
+    {
+        Raise(nameof(DefaultConnectionName));Tasks.RefreshConnections();
+        // Saved profiles are replaced by new instances: follow the strip's connection by id, else fall back to the default.
+        var next=current==null?null:Connections.Connections.FirstOrDefault(c=>c.Id==current.Id);
+        current=next??Connections.DefaultConnection??Connections.Connections.FirstOrDefault();
+        RaiseCurrent();
+    }
     public string DefaultConnectionName=>Connections.DefaultConnectionName;
     public ObservableCollection<LogEntry> Logs {get;}=[];
     public ICollectionView LogView {get;}
@@ -89,14 +112,19 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
     public int SamplingSeconds {get=>Product.Settings.Diagnostics.SamplingSeconds;set{Product.Settings.Diagnostics.SamplingSeconds=Math.Clamp(value,2,5);timer.Interval=TimeSpan.FromSeconds(visible?value:5);Raise();}}
     /// <summary>Aggregate state for tray icon: any connected → connected, else any working, else any failed, else idle.</summary>
     public SessionState AggregateState=>Sessions.Any(s=>s.IsConnected)?SessionState.Connected:Sessions.FirstOrDefault(s=>s.IsWorking)?.State??(Sessions.Any(s=>s.State==SessionState.Failed)?SessionState.Failed:SessionState.Idle);
-    public string SessionStatus=>Sessions.Count==0?Text.T("NoOpenConnections"):Text.F("ConnectionSummary",Sessions.Count,Sessions.Count(s=>s.IsConnected))+(SelectedSession is {} s?$" · {s.Name}: {s.StateLabel}":"");
-    public RelayCommand OpenCommand {get;}public RelayCommand EditCommand {get;}public RelayCommand NewConnectionCommand {get;}public RelayCommand ConnectSelectedCommand {get;}
+    public string SessionStatus=>Sessions.Count==0?Text.T("NoOpenConnections"):Text.F("ConnectionSummary",Sessions.Count,Sessions.Count(s=>s.IsConnected))+(CurrentSession is {} s?$" · {s.Name}: {s.StateLabel}":"");
+    public RelayCommand OpenCommand {get;}public RelayCommand ConnectCurrentCommand {get;}public RelayCommand DisconnectCurrentCommand {get;}public RelayCommand EditCurrentCommand {get;}
+    public RelayCommand NewConnectionCommand {get;}public RelayCommand DuplicateCurrentCommand {get;}public RelayCommand SetDefaultCurrentCommand {get;}public RelayCommand DeleteCurrentCommand {get;}
+    public RelayCommand OpenSettingsCommand {get;}public RelayCommand SelectConnectionCommand {get;}
     public RelayCommand CheckCommand {get;}public RelayCommand ClearLogsCommand {get;}public RelayCommand OpenLogsCommand {get;}public RelayCommand CopyLogCommand {get;}public RelayCommand DisconnectAllCommand {get;}
-    public event Action<int>? NavigateRequested;
-    public event Action<RdpSessionViewModel>? SessionFocusReleased;
+    /// <summary>Open the connection editor: a profile to edit, or null for a new connection.</summary>
+    public event Action<ConnectionProfile?>? EditorRequested;
+    /// <summary>Open (or activate) the Settings window on the given tab: 0 General, 1 Logs &amp; Diagnostics, 2 Updates &amp; About.</summary>
+    public event Action<int>? SettingsRequested;
     public async Task InitializeAsync()
     {
         await Connections.LoadAsync(lifetime.Token);Raise(nameof(DefaultConnectionName));
+        CurrentConnection=Connections.DefaultConnection??Connections.Connections.FirstOrDefault();
         SamplingSeconds=Product.Settings.Diagnostics.SamplingSeconds;RefreshSystemInfo();
         if(Connections.LoadError!=null)Details=Text.F("ConnectionsLoadFailed",Connections.LoadError);
         await Tasks.LoadAsync(lifetime.Token);
@@ -104,7 +132,7 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
         if(Product.Settings.Startup.AutoConnect&&Connections.DefaultConnection is {} profile)await Open(profile);
         if(Product.Settings.Updates.CheckAutomatically&&!string.IsNullOrWhiteSpace(Product.Settings.Updates.Repository))await Product.CheckOnStartupAsync();
     }
-    /// <summary>Opens a connection in a new tab, or re-activates its existing tab/window (no duplicates per connection ID).</summary>
+    /// <summary>Opens a connection in its own standalone window, or re-activates its existing window (no duplicates per connection ID).</summary>
     public async Task Open(ConnectionProfile? profile)
     {
         if(profile==null||lifetime.IsCancellationRequested)return;
@@ -113,40 +141,41 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
             var current=Connections.Connections.FirstOrDefault(c=>c.Id==profile.Id)??profile;
             var (entry,created)=pool.Open(current);
             var existing=Sessions.FirstOrDefault(s=>s.Id==entry.Id);
-            if(!created&&existing!=null){Activate(existing);if(!existing.IsConnected&&!existing.IsWorking)await existing.StartAsync();return;}
-            NavigateRequested?.Invoke(0);
-            var session=new RdpSessionViewModel(entry,context){ProfileLookup=id=>Connections.Connections.FirstOrDefault(c=>c.Id==id)};
-            session.CloseRequested+=OnCloseRequested;session.ActivationRequested+=Activate;session.StatusChanged+=OnSessionStatus;session.PlacementChanged+=OnPlacement;session.FocusReleased+=OnFocusReleased;
-            Sessions.Add(session);SelectedSession=session;
+            if(!created&&existing!=null){existing.ShowWindow();if(!existing.IsConnected&&!existing.IsWorking)await existing.StartAsync();return;}
+            var session=new RdpSessionViewModel(entry,context){ProfileLookup=id=>Connections.Connections.FirstOrDefault(c=>c.Id==id),HotkeyLookup=()=>Product.SavedMouseBridgeHotkey};
+            session.CloseRequested+=OnCloseRequested;session.StatusChanged+=OnSessionStatus;session.PlacementChanged+=OnPlacement;
+            Sessions.Add(session);
             if(ConnectionStore.NeedsLoopbackHint(current.Host))log.Write("Warning",$"RDP/{current.Name}","localhost/127.0.0.1 is refused by the standard RDP client; use 127.0.0.2 for local multi-account sessions");
             await session.StartAsync();
         }
-        catch(Exception e){Details=Text.Error(e);log.Write("Error","Workbench",e.Message,e.HResult);}
+        catch(Exception e){Details=Text.Error(e);log.Write("Error","Connections",e.Message,e.HResult);}
     }
-    void Activate(RdpSessionViewModel session)
-    {
-        if(session.IsDetached){session.ShowDetachedWindow();return;}
-        NavigateRequested?.Invoke(0);SelectedSession=session;session.ScheduleFocus();
-    }
+    /// <summary>The standalone window's X. Connected: Minimize (keep running; the session keeps rendering for background tasks),
+    /// Disconnect (never signs out) or Cancel. Not connected: close at once.</summary>
     async void OnCloseRequested(RdpSessionViewModel session)
     {
-        if(session.IsConnected&&!dialogs.Confirm(Text.F("ConfirmCloseConnection",session.Name)))return;
-        int index=Sessions.IndexOf(session);
-        await CloseSessionAsync(session);
-        if(Sessions.Count>0)SelectedSession=Sessions[Math.Clamp(index-1,0,Sessions.Count-1)];
+        if(session.IsConnected)
+        {
+            switch(dialogs.ConfirmCloseConnected(session.Name))
+            {
+                case CloseSessionChoice.Minimize:session.MinimizeWindow();return;
+                case CloseSessionChoice.Cancel:return;
+            }
+            if(!Sessions.Contains(session))return;   // closed meanwhile
+        }
+        try {await CloseSessionAsync(session);}
+        catch(Exception e){Details=Text.Error(e);log.Write("Error","Connections",e.Message,e.HResult);}
     }
     async Task CloseSessionAsync(RdpSessionViewModel session)
     {
-        session.CloseRequested-=OnCloseRequested;session.ActivationRequested-=Activate;session.StatusChanged-=OnSessionStatus;session.PlacementChanged-=OnPlacement;session.FocusReleased-=OnFocusReleased;
-        if(ReferenceEquals(SelectedSession,session))SelectedSession=null;
-        Sessions.Remove(session);
+        session.CloseRequested-=OnCloseRequested;session.StatusChanged-=OnSessionStatus;session.PlacementChanged-=OnPlacement;
+        if(!Sessions.Remove(session))return;
         var result=await session.ShutdownAsync(pool);
         if(!result.Success)Details=Text.F("OperationFailed",result.Message);
     }
-    void OnSessionStatus(RdpSessionViewModel session){Raise(nameof(SessionStatus));Raise(nameof(AggregateState));DisconnectAllCommand.Refresh();StatusChanged?.Invoke();}
+    void OnSessionStatus(RdpSessionViewModel session){Raise(nameof(SessionStatus));Raise(nameof(AggregateState));DisconnectAllCommand.Refresh();RaiseCurrent();StatusChanged?.Invoke();}
     public event Action? StatusChanged;
     async void OnPlacement(RdpSessionViewModel session,DesktopWindowPlacement placement)=>await Connections.UpdatePlacementAsync(session.Id,placement);
-    void OnFocusReleased(RdpSessionViewModel session)=>SessionFocusReleased?.Invoke(session);
     void RefreshSystemInfo()
     {
         string client;
@@ -155,7 +184,7 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
         SystemInfo=Text.F("SystemSummary",Environment.OSVersion.VersionString,Environment.Is64BitProcess,RuntimeInformation.FrameworkDescription,client);
     }
     object SystemSnapshot()=>new{Windows=Environment.OSVersion.Version.ToString(),Build=Environment.OSVersion.Version.Build,Architecture=RuntimeInformation.OSArchitecture.ToString(),Runtime=RuntimeInformation.FrameworkDescription,RdpClient=SystemInfo};
-    object SessionSnapshot()=>new{Open=Sessions.Count,Sessions=Sessions.Select((s,i)=>new{Index=i,State=s.State.ToString(),s.IsViewOnly,s.IsDetached,s.ScaleMode}).ToArray(),Tasks=Tasks.DiagnosticSummary()};
+    object SessionSnapshot()=>new{Open=Sessions.Count,Sessions=Sessions.Select((s,i)=>new{Index=i,State=s.State.ToString(),s.IsViewOnly,s.ScaleMode}).ToArray(),Tasks=Tasks.DiagnosticSummary()};
     async Task Tick()
     {
         if(monitoring||lifetime.IsCancellationRequested)return;monitoring=true;
@@ -170,13 +199,15 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
         finally{monitoring=false;}
     }
     void OnLog(LogEntry entry){if(!visible)return;dispatcher.BeginInvoke(()=>{Logs.Add(entry);while(Logs.Count>600)Logs.RemoveAt(0);});}
+    /// <summary>Settings saved: open RDP windows switch to the new 3D mouse shortcut at once.</summary>
+    void OnProductSaved(){foreach(var session in Sessions.ToArray())session.RefreshHotkey();}
     void Refresh(){Raise(nameof(SessionStatus));Raise(nameof(AggregateState));DisconnectAllCommand.Refresh();StatusChanged?.Invoke();}
     void OnLanguage()
     {
         foreach(var option in ModeOptions.Concat(LogLevels).Concat(MinimumLogLevels))option.Refresh();
         foreach(var option in RdpSessionViewModel.SharedRemoteKeyOptions)option.Refresh();
         foreach(var session in Sessions)session.OnLanguage();
-        Connections.OnLanguage();Tasks.OnLanguage();RefreshSystemInfo();Refresh();Details=Text.T("Ready");
+        Connections.OnLanguage();Tasks.OnLanguage();RefreshSystemInfo();Refresh();RaiseCurrent();Details=Text.T("Ready");
     }
     public void SetVisible(bool value){visible=value;timer.Interval=TimeSpan.FromSeconds(value?SamplingSeconds:5);}
     public void OnResume(){Details=Text.T("WakeDetected");foreach(var session in Sessions)session.Refresh();}
@@ -188,7 +219,7 @@ public sealed class MainViewModel : ObservableObject,IAsyncDisposable
         try {await Tasks.DisposeAsync();}   // stop a running queue first, while sessions (and view-only restore) still exist
         catch(Exception e){log.Write("Warning","Shutdown",e.Message,e.HResult);}
         lifetime.Cancel();
-        log.EntryWritten-=OnLog;Text.Current.LanguageChanged-=OnLanguage;Product.Changed-=Refresh;
+        log.EntryWritten-=OnLog;Text.Current.LanguageChanged-=OnLanguage;Product.Changed-=Refresh;Product.Changed-=OnProductSaved;
         foreach(var session in Sessions.ToArray())
         {
             try {await CloseSessionAsync(session);}

@@ -1,14 +1,17 @@
 using System.Text.Json;
+using MiniDesk.Core.Input;
 namespace MiniDesk.Core.Settings;
-public sealed record AppearanceSettings {public string Theme {get;set;}="system";public string Language {get;set;}="zh-CN";public bool NavigationExpanded {get;set;}=true;}
+public sealed record AppearanceSettings {public string Theme {get;set;}="system";public string Language {get;set;}="zh-CN";/* unused since 6D (no sidebar); kept so settings.json v3 round-trips */ public bool NavigationExpanded {get;set;}=true;}
 public sealed record WindowSettings {public bool MinimizeToTray {get;set;}=true;public string CloseBehavior {get;set;}="hide";public bool RestoreLastPosition {get;set;}=true;public double Left {get;set;}=double.NaN;public double Top {get;set;}=double.NaN;public double Width {get;set;}=1100;public double Height {get;set;}=720;}
 public sealed record StartupSettings {public bool LaunchAtLogin {get;set;}public bool StartMinimized {get;set;}public bool AutoConnect {get;set;}}
 public sealed record UpdateSettings {public bool CheckAutomatically {get;set;}=true;public string Channel {get;set;}="stable";public string Repository {get;set;}="";}
+/// <summary>Global shortcuts (added in 6F without a schema bump: v3 files without "shortcuts" get the defaults). "" = disabled.</summary>
+public sealed record ShortcutSettings {public string MouseBridgeToggle {get;set;}=HotkeyGesture.DefaultMouseBridge;}
 public sealed record DiagnosticSettings {public string LogLevel {get;set;}="Info";public int MaxLogFiles {get;set;}=10;public int SamplingSeconds {get;set;}=3;}
 public sealed record ProductSettings
 {
     public int SchemaVersion {get;set;}=3;
-    public AppearanceSettings Appearance {get;set;}=new();public WindowSettings Window {get;set;}=new();public StartupSettings Startup {get;set;}=new();public UpdateSettings Updates {get;set;}=new();public DiagnosticSettings Diagnostics {get;set;}=new();
+    public AppearanceSettings Appearance {get;set;}=new();public WindowSettings Window {get;set;}=new();public StartupSettings Startup {get;set;}=new();public UpdateSettings Updates {get;set;}=new();public DiagnosticSettings Diagnostics {get;set;}=new();public ShortcutSettings Shortcuts {get;set;}=new();
 }
 public enum WindowCloseAction { Hide,Exit,ConfirmExit }
 public static class WindowPolicy
@@ -55,9 +58,11 @@ public sealed class ProductSettingsStore(string directory)
     }
     public static void Validate(ProductSettings s)
     {
-        if(s.SchemaVersion!=3 || s.Appearance==null || s.Window==null || s.Startup==null || s.Updates==null || s.Diagnostics==null)throw new InvalidDataException("Invalid settings structure");
+        if(s.SchemaVersion!=3 || s.Appearance==null || s.Window==null || s.Startup==null || s.Updates==null || s.Diagnostics==null || s.Shortcuts==null || s.Shortcuts.MouseBridgeToggle==null)throw new InvalidDataException("Invalid settings structure");
         if(s.Appearance.Theme is not ("system" or "light" or "dark") || s.Appearance.Language is not ("zh-CN" or "ja-JP" or "en-US") || s.Window.CloseBehavior is not ("hide" or "exit" or "confirm"))throw new InvalidDataException("Invalid appearance/window settings");
         if(s.Window.Width is <800 or >10000 || !double.IsFinite(s.Window.Width) || s.Window.Height is <520 or >10000 || !double.IsFinite(s.Window.Height))throw new InvalidDataException("Invalid window bounds");
+        if(!HotkeyGesture.TryParse(s.Shortcuts.MouseBridgeToggle,out var hotkey,out _))throw new InvalidDataException("Invalid shortcut settings");
+        s.Shortcuts.MouseBridgeToggle=hotkey?.Display??"";   // canonical form ("alt + f12" → "Alt+F12", "  " → "")
         if(s.Updates.Channel!="stable" || s.Updates.Repository==null || s.Updates.Repository.Length>200 || s.Diagnostics.MaxLogFiles is <1 or >100 || s.Diagnostics.SamplingSeconds is <2 or >5 || s.Diagnostics.LogLevel is not ("Debug" or "Info" or "Warning" or "Error"))throw new InvalidDataException("Invalid update/log settings");
     }
     public async Task SaveAsync(ProductSettings settings,CancellationToken token=default)
