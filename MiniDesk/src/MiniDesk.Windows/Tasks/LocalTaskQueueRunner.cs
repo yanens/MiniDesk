@@ -64,6 +64,8 @@ public sealed class LocalTaskQueueRunner(string logRoot,LocalGameAccountService?
                     string games=await Task.Run(()=>StopGames(task.GameProcessNames,config.KillGraceSeconds));
                     onEvent(new(){Type=TaskRunEvent.StepLog,RunId=runId,StepId=task.Id,Stream="runner",Line="game stop: "+games});
                 }
+                if(status==TaskStepStatus.Pass&&!string.IsNullOrWhiteSpace(task.GameAccountId))
+                    await Task.Run(()=>RefreshAccountAfterPass(task,Log));   // after the game stop; skipped while the game still runs
                 statuses.Add(status);
                 onEvent(new(){Type=TaskRunEvent.StepFinished,RunId=runId,StepId=task.Id,Status=status,Detail=detail,ExitCode=exit,DurationSeconds=Stopwatch.GetElapsedTime(begin).TotalSeconds});
                 if(status is TaskStepStatus.Failed or TaskStepStatus.TimedOut&&config.StopOnFailure)stopRemaining=$"previous step '{task.Id}' {TaskRunEvent.Wire(status)} and stop_on_failure=true";
@@ -105,10 +107,25 @@ public sealed class LocalTaskQueueRunner(string logRoot,LocalGameAccountService?
         catch(CompanionException e){return "account switch failed: "+e.Message;}
     }
 
+    /// <summary>Rolling write-back after a Pass (the game may have rotated its login token). Logs the label only; never fails the step.</summary>
+    void RefreshAccountAfterPass(TaskQueueItem task,Action<OutputLine> onLine)
+    {
+        try
+        {
+            var (updated,label)=Accounts.RefreshIfChanged(task.GameAccountId,task.GameId);
+            if(updated)onLine(new("runner",$"Refreshed saved account snapshot '{label}'"));
+        }
+        catch(Exception e) when(e is CompanionException or IOException or UnauthorizedAccessException)
+        {
+            onLine(new("runner",$"saved account snapshot not refreshed ({(e as CompanionException)?.Code??e.GetType().Name})"));
+        }
+    }
+
     // ---- IRunnerCompanionApi in MiniDesk's own account
     public Task<GameAccountList> ListAccountsAsync(string? gameId,CancellationToken token=default)=>Task.Run(()=>Accounts.List(gameId),token);
     public Task<GameAccountInfo> CaptureAccountAsync(string gameId,string label,CancellationToken token=default){Idle();return Task.Run(()=>Accounts.Capture(gameId,label),token);}
     public Task<GameAccountInfo> SwitchAccountAsync(string accountId,CancellationToken token=default){Idle();return Task.Run(()=>Accounts.Switch(accountId),token);}
+    public Task<GameAccountInfo> RefreshAccountAsync(string accountId,CancellationToken token=default){Idle();return Task.Run(()=>Accounts.Refresh(accountId),token);}
     public Task<GameAccountInfo> RenameAccountAsync(string accountId,string label,CancellationToken token=default){Idle();return Task.Run(()=>Accounts.Rename(accountId,label),token);}
     public Task DeleteAccountAsync(string accountId,CancellationToken token=default){Idle();return Task.Run(()=>Accounts.Delete(accountId),token);}
     void Idle(){if(Volatile.Read(ref running)!=0)throw new CompanionException("queue_running","the queue is running: try again when it has finished");}

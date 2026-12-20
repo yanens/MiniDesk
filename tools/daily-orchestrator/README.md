@@ -237,10 +237,10 @@ Protocol (v1, one JSON object per line, UTF-8):
     server and `working_dir` must be absolute) → `queue_started`, or `error` with
     "queue already running";
   - `skip_current` and `stop_queue` → `ack`;
-  - `accounts_list`, `accounts_capture`, `accounts_switch`, `accounts_rename`, `accounts_delete` (see the
+  - `accounts_list`, `accounts_capture`, `accounts_switch`, `accounts_refresh`, `accounts_rename`, `accounts_delete` (see the
     next section). Errors carry a `code`.
     Every command that changes something is refused with code `queue_running` while a queue runs.
-- **Capabilities.** `auth_ok` and `pong` list `"capabilities": ["queue","job_object","log_pattern","accounts"]`.
+- **Capabilities.** `auth_ok` and `pong` list `"capabilities": ["queue","job_object","log_pattern","accounts","accounts_refresh"]`.
 - **Request/reply clients.** An `auth` with `"role":"rpc"` is answered like any other but never takes over the
   event stream of a running queue (MiniDesk uses this for the account commands).
 - **Size.** One message is at most 1 MiB.
@@ -278,6 +278,21 @@ the Windows account it runs in** (Account B). Keys (checked read-only on the tar
 - **In a queue**: a step with `game_id` and `game_account_id` switches before the tool starts. If the game is
   running, it is closed first when `stop_game_after_run` is true; otherwise, or if it will not close, the step
   is FAILED and nothing is written. The log says `Switched <game_id> account to '<label>'`.
+- **Rolling refresh after PASS** (Phase 7A): HoYoverse clients rotate the saved login token, so an old snapshot
+  can stop working after 2–3 days. When a step with `game_account_id` ends **PASS**, after the game was closed,
+  the runner reads the live values. It replaces that account's saved copy **in place** (same `id` and label,
+  so bound tasks keep working) only when all of these hold:
+  - the game is no longer running;
+  - the values changed;
+  - they do not belong to a different saved account.
+  The log says `Refreshed saved account snapshot '<label>'`. FAILED, TIMED_OUT, CANCELLED and SKIPPED steps,
+  and steps whose switch failed, never refresh. A refresh error is logged as one line and never fails the step.
+  A switch never writes to the store.
+- **`accounts_refresh`** (`accountId`) → `account_saved`. This is the explicit "Update snapshot": after you sign
+  in to that account again by hand, it overwrites the saved copy with the current sign-in, keeping `id`, label
+  and `createdAt`. It is refused with `duplicate_login` when the current sign-in is already saved as a
+  different account, and with `no_login` when nobody is signed in. Older runners answer `unknown message
+  type`, and MiniDesk then asks you to update and restart the runner.
 
 ### Start it when Account B signs in (Task Scheduler)
 
@@ -328,7 +343,8 @@ The tests cover:
   step and is closed gracefully before the job is closed (or kept with `stop_game_after_run: false`),
 - output decoding: UTF-8 and GBK / GB18030 Chinese lines from pipes and log files, raw bytes kept in logs,
 - game accounts with a fake registry and fake DPAPI (plus one in-memory DPAPI round trip): capture, list,
-  active fingerprint, switch, rename, delete, refusal while the game runs, and the pre-step switch,
+  active fingerprint, switch, rename, delete, refusal while the game runs, the pre-step switch, in-place
+  refresh (duplicate guard) and the rolling refresh after PASS only,
 - every `accounts_*` command over loopback TCP, including the refusal while a queue runs,
 - `log_pattern` on stdout and stderr and on an appended log file (stale lines ignored, rotation),
 - skip and stop of a queue,

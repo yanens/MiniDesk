@@ -60,7 +60,7 @@ GAMES: dict[str, GameSpec] = {
 
 
 class AccountError(Exception):
-    """code: unknown_game | no_login | game_running | not_found | invalid_label | too_many | store_error | unavailable."""
+    """code: unknown_game | no_login | game_running | not_found | duplicate_login | invalid_label | too_many | store_error | unavailable."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -336,8 +336,7 @@ class AccountStore:
             accounts = self._load()
             print_ = fingerprint(live)
             existing = next((a for a in accounts if a["gameId"] == game_id and a["fingerprint"] == print_), None)
-            payload = json.dumps({"values": [{"name": n, "type": t, "data": base64.b64encode(d).decode("ascii")} for n, t, d in live]})
-            cipher = base64.b64encode(self.dpapi.protect(payload.encode("utf-8"))).decode("ascii")
+            cipher = self._encrypt(live)
             now = self.clock()
             if existing is not None:   # same sign-in captured again: refresh it under the new label
                 existing.update(label=text, payload=cipher, subkey=subkey, updatedAt=now)
@@ -355,6 +354,62 @@ class AccountStore:
             self._save(accounts)
             return self._meta(record, True)
 
+    def _encrypt(self, live: list[RegValue]) -> str:
+        payload = json.dumps({"values": [{"name": n, "type": t, "data": base64.b64encode(d).decode("ascii")} for n, t, d in live]})
+        return base64.b64encode(self.dpapi.protect(payload.encode("utf-8"))).decode("ascii")
+
+    def _find_for(self, accounts: list[dict], account_id: object, game_id: str | None) -> dict:
+        record = self._find(accounts, account_id)
+        if game_id is not None and record["gameId"] != game_id:
+            raise AccountError("not_found", f"account {account_id!r} belongs to {record['gameId']}, not {game_id}")
+        return record
+
+    @staticmethod
+    def _owner(accounts: list[dict], record: dict, print_: str) -> dict | None:
+        """Another saved account of the same game whose snapshot is exactly this sign-in."""
+        return next((a for a in accounts if a["id"] != record["id"] and a["gameId"] == record["gameId"] and a["fingerprint"] == print_), None)
+
+    @staticmethod
+    def _overwrite(record: dict, subkey: str, print_: str, cipher: str, now: str) -> None:
+        """In place: id, gameId, label and createdAt stay; only the snapshot and updatedAt change."""
+        record.update(subkey=subkey, fingerprint=print_, payload=cipher, updatedAt=now)
+
+    def refresh(self, account_id: str, *, game_id: str | None = None) -> dict:
+        """Explicit "Update snapshot": overwrite the saved account with the game's current sign-in, keeping id and label.
+        Refuses when the current sign-in already belongs to a different saved account (duplicate_login)."""
+        with self.lock:
+            accounts = self._load()
+            record = self._find_for(accounts, account_id, game_id)
+            spec = GAMES[record["gameId"]]
+            subkey, live = self._live(spec)
+            if not live or subkey is None:
+                raise AccountError("no_login", f"No sign-in found for {record['gameId']}: start the game and sign in to this account, then update")
+            print_ = fingerprint(live)
+            if (other := self._owner(accounts, record, print_)) is not None:
+                raise AccountError("duplicate_login", f"Current sign-in already belongs to another saved account '{other['label']}'")
+            self._overwrite(record, subkey, print_, self._encrypt(live), self.clock())
+            self._save(accounts)
+            return self._meta(record, True)
+
+    def refresh_if_changed(self, account_id: str, *, game_id: str | None = None) -> tuple[bool, str]:
+        """Post-step rolling write-back: (updated, label). Only when the game is closed, signed in, the login values
+        changed (token rotated) and they do not belong to another saved account; otherwise nothing is written."""
+        with self.lock:
+            accounts = self._load()
+            record = self._find_for(accounts, account_id, game_id)
+            spec = GAMES[record["gameId"]]
+            if self.is_running(spec.process):
+                return False, record["label"]
+            subkey, live = self._live(spec)
+            if not live or subkey is None:
+                return False, record["label"]
+            print_ = fingerprint(live)
+            if print_ == record["fingerprint"] or self._owner(accounts, record, print_) is not None:
+                return False, record["label"]
+            self._overwrite(record, subkey, print_, self._encrypt(live), self.clock())
+            self._save(accounts)
+            return True, record["label"]
+
     def _find(self, accounts: list[dict], account_id: object) -> dict:
         record = next((a for a in accounts if a["id"] == account_id), None) if isinstance(account_id, str) else None
         if record is None:
@@ -364,9 +419,7 @@ class AccountStore:
     def switch(self, account_id: str, *, game_id: str | None = None) -> dict:
         with self.lock:
             accounts = self._load()
-            record = self._find(accounts, account_id)
-            if game_id is not None and record["gameId"] != game_id:
-                raise AccountError("not_found", f"account {account_id!r} belongs to {record['gameId']}, not {game_id}")
+            record = self._find_for(accounts, account_id, game_id)
             spec = GAMES[record["gameId"]]
             self._require_closed(spec)
             try:

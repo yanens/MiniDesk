@@ -772,6 +772,20 @@ class Orchestrator:
         self._emit({"type": "step_log", "stepId": step.id, "stream": "runner", "line": message})
         return None
 
+    def _refresh_account_after_pass(self, step: Step) -> None:
+        """Rolling write-back after a PASS (game already closed): the game may have rotated its login token, so the
+        saved snapshot is replaced in place. Only the label is logged; a failure here never fails the step."""
+        try:
+            updated, label = self.accounts.refresh_if_changed(step.game_account_id, game_id=step.game_id)
+        except (game_accounts.AccountError, OSError) as error:
+            message = f"saved account snapshot not refreshed ({getattr(error, 'code', type(error).__name__)})"
+        else:
+            if not updated:
+                return
+            message = f"Refreshed saved account snapshot '{label}'"
+        self.out(f"      {message}")
+        self._emit({"type": "step_log", "stepId": step.id, "stream": "runner", "line": message})
+
     def run(self, *, only: str | None = None, dry_run: bool = False) -> tuple[list[StepResult], Path | None]:
         plan = select_steps(self.config, only)
         started = self.now()
@@ -910,6 +924,8 @@ class Orchestrator:
                 result.game_stop = self.control.stop_games(step.game_process_names, self.config.kill_grace_seconds)
             except OSError as error:
                 result.game_stop = f"stop failed: {error}"
+        if step.game_account_id and result.status == PASS:
+            self._refresh_account_after_pass(step)   # after the game stop; refresh_if_changed skips while the game still runs
         result.duration_seconds = round(self.clock() - begin, 3)
         self.out(f"[{order}] {step.id}: {result.status} in {format_duration(result.duration_seconds)}"
                  + (f" - {result.detail}" if result.detail else "") + (f" [{result.game_stop}]" if result.game_stop else ""))
@@ -972,9 +988,9 @@ PROTOCOL_VERSION = 1
 DEFAULT_SERVE_PORT = 28766
 AUTH_TIMEOUT = 5.0
 MAX_MESSAGE_BYTES = 1024 * 1024   # one JSON line (start_queue carries the whole task list)
-CAPABILITIES = ("queue", "job_object", "log_pattern", "accounts")
-ACCOUNT_COMMANDS = frozenset({"accounts_list", "accounts_capture", "accounts_switch", "accounts_rename", "accounts_delete"})
-MUTATING_COMMANDS = frozenset({"accounts_capture", "accounts_switch", "accounts_rename", "accounts_delete"})
+CAPABILITIES = ("queue", "job_object", "log_pattern", "accounts", "accounts_refresh")
+ACCOUNT_COMMANDS = frozenset({"accounts_list", "accounts_capture", "accounts_switch", "accounts_refresh", "accounts_rename", "accounts_delete"})
+MUTATING_COMMANDS = frozenset({"accounts_capture", "accounts_switch", "accounts_refresh", "accounts_rename", "accounts_delete"})
 MIN_TOKEN, MAX_TOKEN = 16, 256
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOKEN_HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -1234,6 +1250,10 @@ class RunnerServer:
             account = store.switch(message.get("accountId"))
             self.out(f"runner: switched {account['gameId']} account to '{account['label']}'")
             return {"type": "account_switched", "command": kind, "account": account}
+        if kind == "accounts_refresh":
+            account = store.refresh(message.get("accountId"))
+            self.out(f"runner: refreshed {account['gameId']} account ('{account['label']}')")
+            return {"type": "account_saved", "command": kind, "account": account}
         if kind == "accounts_rename":
             return {"type": "account_saved", "command": kind, "account": store.rename(message.get("accountId"), message.get("label"))}
         store.delete(message.get("accountId"))

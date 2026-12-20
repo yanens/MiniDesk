@@ -6,10 +6,10 @@
   #error Supply /DReleaseDir with the release directory
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.6.0"
+  #define AppVersion "0.6.1"
 #endif
 #ifndef FileVersion
-  #define FileVersion "0.6.0.0"
+  #define FileVersion "0.6.1.0"
 #endif
 [Setup]
 AppId={{EA5C7018-A5ED-421E-89EE-DC6CC82A4A4D}

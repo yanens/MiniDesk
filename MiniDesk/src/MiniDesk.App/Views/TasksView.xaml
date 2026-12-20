@@ -142,6 +142,7 @@
         <WrapPanel Orientation="Horizontal">
          <Button Content="{l:Tr GameAccountCapture}" Command="{Binding CaptureCommand}" Style="{StaticResource PrimaryButton}" ToolTip="{l:Tr GameAccountCaptureTooltip}"/>
          <Button Content="{l:Tr GameAccountSwitch}" Command="{Binding SwitchCommand}" ToolTip="{l:Tr GameAccountSwitchTooltip}"/>
+         <Button x:Name="UpdateAccountButton" Content="{l:Tr GameAccountUpdate}" Command="{Binding UpdateCommand}" ToolTip="{l:Tr GameAccountUpdateTooltip}"/>
          <Button Content="{l:Tr GameAccountRename}" Command="{Binding RenameCommand}"/>
          <Button Content="{l:Tr Delete}" Command="{Binding DeleteCommand}" Style="{StaticResource DestructiveButton}" Margin="0"/>
         </WrapPanel>

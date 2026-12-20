@@ -125,6 +125,59 @@ public sealed class LocalGameAccountService
         return (null,[]);
     }
     GameAccountRecord Find(List<GameAccountRecord> accounts,string id)=>accounts.FirstOrDefault(a=>a.Id==id)??throw new CompanionException("not_found",$"no saved account '{id}'");
+    GameAccountRecord FindFor(List<GameAccountRecord> accounts,string id,string? gameId)
+    {
+        var record=Find(accounts,id);
+        if(gameId!=null&&record.GameId!=gameId)throw new CompanionException("not_found",$"account '{id}' belongs to {record.GameId}, not {gameId}");
+        return record;
+    }
+    string Encrypt(List<GameRegistryValue> live)
+    {
+        byte[] plain=Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{values=live.Select(v=>new{name=v.Name,type=v.Kind,data=Convert.ToBase64String(v.Data)})}));
+        try {return Convert.ToBase64String(protect(plain));}
+        catch(CryptographicException e){throw new CompanionException("store_error","DPAPI failed: "+e.Message);}
+        finally {CryptographicOperations.ZeroMemory(plain);}
+    }
+    /// <summary>Another saved account of the same game whose snapshot is exactly this sign-in.</summary>
+    static GameAccountRecord? Owner(List<GameAccountRecord> accounts,GameAccountRecord record,string print)=>
+        accounts.FirstOrDefault(a=>a.Id!=record.Id&&a.GameId==record.GameId&&a.Fingerprint==print);
+    /// <summary>In place: Id, GameId, Label and CreatedAt stay; only the snapshot and UpdatedAt change.</summary>
+    static void Overwrite(GameAccountRecord record,string subkey,string print,string cipher){record.Subkey=subkey;record.Fingerprint=print;record.Payload=cipher;record.UpdatedAt=GameAccounts.Now();}
+
+    /// <summary>Explicit "Update snapshot" (same rules as game_accounts.refresh): overwrite the saved account with the current
+    /// sign-in, keeping id and label. duplicate_login when that sign-in is already saved as a different account.</summary>
+    public GameAccountInfo Refresh(string accountId,string? gameId=null)
+    {
+        lock(gate)
+        {
+            var accounts=Load();var record=FindFor(accounts,accountId,gameId);
+            var (subkey,live)=Live(Spec(record.GameId));
+            if(subkey==null)throw new CompanionException("no_login",$"No sign-in found for {record.GameId}: start the game and sign in to this account, then update");
+            string print=GameAccounts.Fingerprint(live);
+            if(Owner(accounts,record,print) is {} other)throw new CompanionException("duplicate_login",$"Current sign-in already belongs to another saved account '{other.Label}'");
+            Overwrite(record,subkey,print,Encrypt(live));
+            Save(accounts);
+            return record.ToInfo(true);
+        }
+    }
+    /// <summary>Post-step rolling write-back (same rules as game_accounts.refresh_if_changed): only when the game is closed,
+    /// signed in, the values changed and they do not belong to another saved account. Returns (updated, label).</summary>
+    public (bool Updated,string Label) RefreshIfChanged(string accountId,string? gameId=null)
+    {
+        lock(gate)
+        {
+            var accounts=Load();var record=FindFor(accounts,accountId,gameId);
+            var spec=Spec(record.GameId);
+            if(isRunning(spec.Process))return (false,record.Label);
+            var (subkey,live)=Live(spec);
+            if(subkey==null)return (false,record.Label);
+            string print=GameAccounts.Fingerprint(live);
+            if(print==record.Fingerprint||Owner(accounts,record,print)!=null)return (false,record.Label);
+            Overwrite(record,subkey,print,Encrypt(live));
+            Save(accounts);
+            return (true,record.Label);
+        }
+    }
 
     public GameAccountList List(string? gameId=null)
     {
@@ -153,11 +206,7 @@ public sealed class LocalGameAccountService
             if(subkey==null)throw new CompanionException("no_login",$"No saved sign-in found for {gameId}: start the game and sign in once, then capture");
             var accounts=Load();
             string print=GameAccounts.Fingerprint(live);
-            byte[] plain=Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{values=live.Select(v=>new{name=v.Name,type=v.Kind,data=Convert.ToBase64String(v.Data)})}));
-            string cipher;
-            try {cipher=Convert.ToBase64String(protect(plain));}
-            catch(CryptographicException e){throw new CompanionException("store_error","DPAPI failed: "+e.Message);}
-            finally {CryptographicOperations.ZeroMemory(plain);}
+            string cipher=Encrypt(live);
             string now=GameAccounts.Now();
             var record=accounts.FirstOrDefault(a=>a.GameId==gameId&&a.Fingerprint==print);
             if(record!=null){record.Label=text;record.Payload=cipher;record.Subkey=subkey;record.UpdatedAt=now;}
@@ -176,8 +225,7 @@ public sealed class LocalGameAccountService
     {
         lock(gate)
         {
-            var accounts=Load();var record=Find(accounts,accountId);
-            if(gameId!=null&&record.GameId!=gameId)throw new CompanionException("not_found",$"account '{accountId}' belongs to {record.GameId}, not {gameId}");
+            var accounts=Load();var record=FindFor(accounts,accountId,gameId);
             var spec=Spec(record.GameId);
             if(isRunning(spec.Process))throw new CompanionException("game_running",$"Close the game before switching accounts ({spec.Process} is running)");
             byte[] plain;

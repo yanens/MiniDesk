@@ -23,7 +23,7 @@ public sealed class ProductViewModel : ObservableObject,IDisposable
     readonly HttpClient http=new(new HttpClientHandler {AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(12)};
     bool initialStartup,busy,recordingHotkey;UpdateResult? latest;string status="";string? hotkeyErrorKey;
     public ProductSettings Settings {get;}
-    public const string Version="0.6.0";
+    public const string Version="0.6.1";
     public string VersionText=>Text.F("VersionLabel",Version);
     public LocalizedOption[] ThemeOptions {get;}=[new("system","System"),new("light","Light"),new("dark","Dark")];
     public LocalizedOption[] CloseOptions {get;}=[new("hide","Hide"),new("exit","Exit"),new("confirm","ConfirmExit")];

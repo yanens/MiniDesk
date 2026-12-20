@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.1 — 2026-12-20: Rolling game-account snapshot refresh and "Update snapshot" (Phase 7A)
+
+**Fixed: saved HoYoverse sign-ins expiring after 2–3 days**
+- The games rotate the login token in `MIHOYOSDK_ADL_PROD_*`, so an old snapshot stopped working.
+- When a task bound to a game account ends **PASS** and the game is closed, the companion runner (and local mode) reads the current sign-in. It replaces that account's saved snapshot **in place**, keeping the same id and name, so bound tasks keep working. This happens only when all of these hold:
+  - the game is closed;
+  - the values changed;
+  - they do not belong to a different saved account.
+- The step log says `Refreshed saved account snapshot '<name>'`. Values, ciphertext and fingerprints are never logged or sent.
+- FAILED, TIMED_OUT, CANCELLED and SKIPPED steps, and steps whose account switch failed, never refresh.
+- A refresh error is one log line and never fails a PASS step. Switching an account never writes to the store.
+
+**New: Update snapshot (Game accounts tab)**
+- After you sign in again by hand, **Update snapshot** overwrites the selected account with the game's current sign-in, keeping its id and name. Before, this created a duplicate account and every bound task had to be edited.
+- It is refused when the game is signed in to a different saved account, so account A can't be overwritten with account B.
+- Works through the companion runner (`accounts_refresh`, new capability `accounts_refresh`) and in local mode.
+- A runner from before 7A gets a clear "update and restart the companion runner" message.
+
+**Compatibility:** `game-accounts.json` stays schema 1, with the same records and fields.
+
+**Verification**
+- Release build with `-warnaserror`: 0 warnings, 0 errors.
+- .NET tests: 299 + 6. New: in-place refresh, the duplicate guard, refresh-only-when-changed, local-mode refresh after PASS but not after FAILED, `accounts_refresh` over loopback including the old-runner message, and the **Update snapshot** button in both themes.
+- Python tests: 89 + 19. New: refresh, the refresh-if-changed guards, the orchestrator hook for PASS against FAILED / TIMED_OUT / CANCELLED / SKIPPED / failed switch, refresh errors that keep PASS, no secret leaks, and `accounts_refresh` over `--serve` including `queue_running` and `duplicate_login`.
+- `Check-Source.ps1` and `Verify-Icons.py` pass.
+- `CompositionTests.cs` is unchanged.
+- Locales: 411 keys each.
+- Not tried against a real game: whether the live games keep a sign-in alive across days with the rolling refresh.
+
 ## 0.6.0 — 2026-12-15
 
 First full release combining the P5 standard multi-connection RDP workbench and the complete Phase 6 feature set (6A–6F):

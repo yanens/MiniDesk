@@ -46,6 +46,8 @@ public static class TaskRunnerProtocol
     public static byte[] AccountsList(string? gameId)=>Line(w=>{w.WriteString("type","accounts_list");if(!string.IsNullOrEmpty(gameId))w.WriteString("gameId",gameId);});
     public static byte[] AccountsCapture(string gameId,string label)=>Line(w=>{w.WriteString("type","accounts_capture");w.WriteString("gameId",gameId);w.WriteString("label",label);});
     public static byte[] AccountsSwitch(string accountId)=>Line(w=>{w.WriteString("type","accounts_switch");w.WriteString("accountId",accountId);});
+    /// <summary>Phase 7A "Update snapshot": overwrite the saved account with the current sign-in, keeping id and label.</summary>
+    public static byte[] AccountsRefresh(string accountId)=>Line(w=>{w.WriteString("type","accounts_refresh");w.WriteString("accountId",accountId);});
     public static byte[] AccountsRename(string accountId,string label)=>Line(w=>{w.WriteString("type","accounts_rename");w.WriteString("accountId",accountId);w.WriteString("label",label);});
     public static byte[] AccountsDelete(string accountId)=>Line(w=>{w.WriteString("type","accounts_delete");w.WriteString("accountId",accountId);});
     public static GameAccountInfo? ToAccount(JsonElement e)

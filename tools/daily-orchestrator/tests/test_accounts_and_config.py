@@ -24,6 +24,7 @@ WINDOWS = os.name == "nt"
 CN = "MIHOYOSDK_ADL_PROD_CN_h3123967166"
 SECRET_A = b"\x01SECRET-TOKEN-ACCOUNT-A\x00" * 4
 SECRET_B = b"\x02SECRET-TOKEN-ACCOUNT-B\x00" * 4
+SECRET_A2 = b"\x03SECRET-TOKEN-ACCOUNT-A-ROTATED\x00" * 4   # account A after the game refreshed its login token
 
 
 class FakeRegistry:
@@ -182,6 +183,74 @@ class AccountStoreTests(unittest.TestCase):
         self.assertEqual(ga.fingerprint(values), ga.fingerprint(list(reversed(values))), "order independent")
         self.assertEqual("ffe9c1c7c53ded903c4ac2f61daf7c82f6ac82d41155000e06fc45f44d871ad7", ga.entropy().hex())
 
+    # ------------------------------------------------------------ Phase 7A: in-place snapshot refresh
+    def record(self, account_id):
+        return next(a for a in json.loads(self.path.read_text(encoding="utf-8"))["accounts"] if a["id"] == account_id)
+
+    def test_refresh_overwrites_the_snapshot_in_place(self):
+        self.sign_in(SECRET_A)
+        a = self.store.capture("genshin_cn", "Main")
+        before = self.record(a["id"])
+        self.store.clock = lambda: "2026-12-16T09:30:00Z"
+        self.sign_in(SECRET_A2)
+        refreshed = self.store.refresh(a["id"])
+        self.assertEqual((a["id"], "genshin_cn", "Main", True, "2026-12-13T08:00:00Z", "2026-12-16T09:30:00Z"),
+                         (refreshed["id"], refreshed["gameId"], refreshed["label"], refreshed["isActive"], refreshed["createdAt"], refreshed["updatedAt"]))
+        after = self.record(a["id"])
+        self.assertEqual((before["id"], before["label"], before["createdAt"], before["subkey"]), (after["id"], after["label"], after["createdAt"], after["subkey"]))
+        self.assertEqual(ga.fingerprint([(CN, 3, SECRET_A2)]), after["fingerprint"])
+        self.assertNotEqual(before["payload"], after["payload"])
+        self.assertEqual(1, len(json.loads(self.path.read_text(encoding="utf-8"))["accounts"]), "refresh created a second account")
+        self.assertEqual(1, json.loads(self.path.read_text(encoding="utf-8"))["schemaVersion"])
+        self.assertNotIn(b"SECRET-TOKEN", self.path.read_bytes())
+        self.sign_in(SECRET_B)                                   # switching back writes the rotated token
+        self.store.switch(a["id"])
+        self.assertEqual((3, SECRET_A2), self.registry.keys[GENSHIN][CN])
+        self.assertEqual({"id", "gameId", "label", "createdAt", "updatedAt", "isActive"}, set(refreshed))
+
+    def test_refresh_rejects_missing_login_unknown_id_wrong_game_and_duplicates(self):
+        self.sign_in(SECRET_A)
+        a = self.store.capture("genshin_cn", "A")
+        self.sign_in(SECRET_B)
+        b = self.store.capture("genshin_cn", "B")
+        for account_id, game, code in ((a["id"], None, "duplicate_login"), ("deadbeef", None, "not_found"), (a["id"], "hsr_cn", "not_found"), (7, None, "not_found")):
+            with self.assertRaises(ga.AccountError) as error:
+                self.store.refresh(account_id, game_id=game)
+            self.assertEqual(code, error.exception.code)
+        with self.assertRaises(ga.AccountError) as error:
+            self.store.refresh(a["id"])
+        self.assertIn("another saved account 'B'", str(error.exception))
+        self.assertEqual(ga.fingerprint([(CN, 3, SECRET_A)]), self.record(a["id"])["fingerprint"], "A overwritten with B's sign-in")
+        del self.registry.keys[GENSHIN]
+        with self.assertRaises(ga.AccountError) as error:
+            self.store.refresh(b["id"])
+        self.assertEqual("no_login", error.exception.code)
+
+    def test_refresh_if_changed_updates_only_a_rotated_closed_unclaimed_login(self):
+        self.sign_in(SECRET_A)
+        a = self.store.capture("genshin_cn", "A")
+        mtime = self.path.read_bytes()
+        self.assertEqual((False, "A"), self.store.refresh_if_changed(a["id"], game_id="genshin_cn"))   # unchanged
+        self.assertEqual(mtime, self.path.read_bytes(), "unchanged login rewrote the store")
+        self.sign_in(SECRET_A2)
+        self.running.add("YuanShen.exe")
+        self.assertEqual((False, "A"), self.store.refresh_if_changed(a["id"]))                       # game still running
+        self.running.clear()
+        del self.registry.keys[GENSHIN]
+        self.assertEqual((False, "A"), self.store.refresh_if_changed(a["id"]))                       # signed out
+        self.sign_in(SECRET_A2)
+        self.store.clock = lambda: "2026-12-16T10:00:00Z"
+        self.assertEqual((True, "A"), self.store.refresh_if_changed(a["id"], game_id="genshin_cn"))
+        self.assertEqual((ga.fingerprint([(CN, 3, SECRET_A2)]), "2026-12-16T10:00:00Z", "2026-12-13T08:00:00Z"),
+                         (self.record(a["id"])["fingerprint"], self.record(a["id"])["updatedAt"], self.record(a["id"])["createdAt"]))
+        self.sign_in(SECRET_B)
+        b = self.store.capture("genshin_cn", "B")
+        before = self.path.read_bytes()
+        self.assertEqual((False, "A"), self.store.refresh_if_changed(a["id"]))                       # live login is B's
+        self.assertEqual(before, self.path.read_bytes())
+        with self.assertRaises(ga.AccountError):
+            self.store.refresh_if_changed(b["id"], game_id="zzz_os")
+
     @unittest.skipUnless(WINDOWS, "DPAPI is Windows-only")
     def test_real_dpapi_round_trip_in_memory(self):
         dpapi = ga.WindowsDpapi()
@@ -198,6 +267,8 @@ class PreStepControl:
     def __init__(self, registry, game_running=False, stop_works=True):
         self.registry, self.game_running, self.stop_works = registry, game_running, stop_works
         self.events = []
+        self.outcome = orch.LaunchOutcome(0, False)
+        self.during_run = None   # e.g. the game rotating its login token while the tool runs
 
     def is_running(self, name):
         return self.game_running and name == "YuanShen.exe"
@@ -206,7 +277,9 @@ class PreStepControl:
         self.events.append(("run", self.registry.keys[GENSHIN][CN][1]))
         Path(stdout_path).write_text("", encoding="utf-8")
         Path(stderr_path).write_text("", encoding="utf-8")
-        return orch.LaunchOutcome(0, False)
+        if self.during_run is not None:
+            self.during_run()
+        return self.outcome
 
     def stop_games(self, names, grace):
         self.events.append(("stop", tuple(names)))
@@ -277,6 +350,79 @@ class PreStepSwitchTests(unittest.TestCase):
         self.assertEqual(orch.FAILED, result.status)
         self.assertIn("account switch failed", result.detail)
 
+    # ------------------------------------------------------------ Phase 7A: rolling write-back after PASS
+    def rotate(self):
+        self.registry.keys[GENSHIN] = {CN: (3, SECRET_A2)}
+
+    def saved(self):
+        return json.loads((self.root / "accounts.json").read_text(encoding="utf-8"))["accounts"]
+
+    def test_pass_refreshes_the_rotated_snapshot_in_place(self):
+        self.control.during_run = self.rotate
+        result, events, output = self.run_step()
+        self.assertEqual(orch.PASS, result.status)
+        [record] = self.saved()
+        self.assertEqual((self.account["id"], "Main"), (record["id"], record["label"]))
+        self.assertEqual(ga.fingerprint([(CN, 3, SECRET_A2)]), record["fingerprint"])
+        logs = [e["line"] for e in events if e["type"] == "step_log"]
+        self.assertIn("Refreshed saved account snapshot 'Main'", logs)
+        self.assertIn("      Refreshed saved account snapshot 'Main'", output)
+        everything = json.dumps(events) + "\n".join(output)
+        for leak in ("SECRET", record["fingerprint"], record["payload"], base64.b64encode(SECRET_A2).decode()):
+            self.assertNotIn(leak, everything)
+        self.assertLess(output.index("      Refreshed saved account snapshot 'Main'"), len(output) - 1)
+        self.assertIn(("stop", ("YuanShen.exe",)), self.control.events, "refresh ran without the game stop")
+
+    def test_unchanged_login_is_not_rewritten_and_not_logged(self):
+        before = (self.root / "accounts.json").read_bytes()
+        result, events, _ = self.run_step()
+        self.assertEqual(orch.PASS, result.status)
+        self.assertEqual(before, (self.root / "accounts.json").read_bytes())
+        self.assertFalse(any("Refreshed" in e.get("line", "") for e in events))
+
+    def test_failed_timed_out_cancelled_or_skipped_steps_never_refresh(self):
+        original = self.saved()[0]["fingerprint"]
+        for outcome in (orch.LaunchOutcome(1, False), orch.LaunchOutcome(None, True), orch.LaunchOutcome(None, False, cancelled="stop"),
+                        orch.LaunchOutcome(None, False, cancelled="skip"), orch.LaunchOutcome(None, False, error="boom")):
+            self.registry.keys[GENSHIN] = {CN: (3, SECRET_B)}
+            self.control.outcome, self.control.during_run = outcome, self.rotate
+            result, events, _ = self.run_step()
+            self.assertNotEqual(orch.PASS, result.status, outcome)
+            self.assertEqual(original, self.saved()[0]["fingerprint"], f"snapshot changed after {result.status}")
+            self.assertFalse(any("Refreshed" in e.get("line", "") for e in events))
+
+    def test_game_left_running_is_not_refreshed(self):
+        self.control.stop_works = False
+        def rotate_and_keep_running():
+            self.rotate()
+            self.control.game_running = True
+        self.control.during_run = rotate_and_keep_running
+        result, _, _ = self.run_step()
+        self.assertEqual(orch.PASS, result.status)
+        self.assertEqual(ga.fingerprint([(CN, 3, SECRET_A)]), self.saved()[0]["fingerprint"])
+
+    def test_refresh_errors_never_fail_a_pass(self):
+        self.control.during_run = self.rotate
+        def broken(*_args, **_kwargs):
+            raise ga.AccountError("store_error", "disk full")
+        self.store.refresh_if_changed = broken
+        result, events, output = self.run_step()
+        self.assertEqual(orch.PASS, result.status)
+        self.assertIn("saved account snapshot not refreshed (store_error)", [e["line"] for e in events if e["type"] == "step_log"])
+        def io_error(*_args, **_kwargs):
+            raise OSError("locked")
+        self.store.refresh_if_changed = io_error
+        result, events, _ = self.run_step()
+        self.assertEqual(orch.PASS, result.status)
+        self.assertIn("saved account snapshot not refreshed (OSError)", [e["line"] for e in events if e["type"] == "step_log"])
+
+    def test_failed_switch_never_refreshes(self):
+        self.control.game_running = True
+        self.control.during_run = self.rotate
+        result, _, _ = self.run_step(stop_game_after_run=False)
+        self.assertEqual(orch.FAILED, result.status)
+        self.assertEqual(ga.fingerprint([(CN, 3, SECRET_A)]), self.saved()[0]["fingerprint"])
+
     def test_account_needs_a_supported_game(self):
         with self.assertRaises(orch.ConfigError):
             self.run_step(game_id="")
@@ -318,7 +464,7 @@ class RpcTests(unittest.TestCase):
     def test_capabilities_are_advertised(self):
         hello, pong = self.call({"type": "ping"})
         for message in (hello, pong):
-            self.assertEqual(["queue", "job_object", "log_pattern", "accounts"], message["capabilities"])
+            self.assertEqual(["queue", "job_object", "log_pattern", "accounts", "accounts_refresh"], message["capabilities"])
 
     def test_account_commands_return_metadata_only(self):
         _, saved = self.call({"type": "accounts_capture", "gameId": "genshin_cn", "label": "主号"})
@@ -352,12 +498,35 @@ class RpcTests(unittest.TestCase):
         self.server.worker.start()
         try:
             for message in ({"type": "accounts_capture", "gameId": "genshin_cn", "label": "x"}, {"type": "accounts_switch", "accountId": "abcdef01"},
+                            {"type": "accounts_refresh", "accountId": "abcdef01"},
                             {"type": "accounts_rename", "accountId": "abcdef01", "label": "x"}, {"type": "accounts_delete", "accountId": "abcdef01"}):
                 _, reply = self.call(message)
                 self.assertEqual(("error", "queue_running"), (reply["type"], reply["code"]), message["type"])
             self.assertEqual("accounts", self.call({"type": "accounts_list"})[1]["type"])
         finally:
             release.set()
+
+    def test_accounts_refresh_updates_in_place_and_reports_duplicates(self):
+        _, saved = self.call({"type": "accounts_capture", "gameId": "genshin_cn", "label": "Main"})
+        account = saved["account"]
+        self.registry.keys[GENSHIN] = {CN: (3, SECRET_A2)}
+        _, refreshed = self.call({"type": "accounts_refresh", "accountId": account["id"]})
+        self.assertEqual(("account_saved", "accounts_refresh"), (refreshed["type"], refreshed["command"]))
+        self.assertEqual((account["id"], "Main", True), (refreshed["account"]["id"], refreshed["account"]["label"], refreshed["account"]["isActive"]))
+        _, listing = self.call({"type": "accounts_list", "gameId": "genshin_cn"})
+        self.assertEqual([account["id"]], [a["id"] for a in listing["accounts"]])
+        self.assertEqual(account["id"], listing["active"]["genshin_cn"])
+        self.registry.keys[GENSHIN] = {CN: (3, SECRET_B)}
+        self.call({"type": "accounts_capture", "gameId": "genshin_cn", "label": "Alt"})
+        _, duplicate = self.call({"type": "accounts_refresh", "accountId": account["id"]})
+        self.assertEqual(("error", "duplicate_login"), (duplicate["type"], duplicate["code"]))
+        self.assertIn("'Alt'", duplicate["message"])
+        _, missing = self.call({"type": "accounts_refresh", "accountId": "deadbeef"})
+        self.assertEqual("not_found", missing["code"])
+        for reply in (refreshed, duplicate):
+            text = json.dumps(reply)
+            for leak in ("payload", "fingerprint", "SECRET"):
+                self.assertNotIn(leak, text)
 
     def test_rpc_clients_do_not_replace_the_controller(self):
         controller = socket.create_connection(("127.0.0.1", self.port), timeout=10)

@@ -61,11 +61,12 @@ public sealed class GameAccountsViewModel : ObservableObject
         RefreshCommand=Command(()=>LoadAsync(),()=>!busy);
         CaptureCommand=Command(CaptureAsync,()=>!busy&&!host.QueueRunning);
         SwitchCommand=Command(SwitchAsync,()=>!busy&&!host.QueueRunning&&selected is {IsActive:false});
+        UpdateCommand=Command(UpdateAsync,()=>!busy&&!host.QueueRunning&&selected!=null);
         RenameCommand=Command(RenameAsync,()=>!busy&&!host.QueueRunning&&selected!=null);
         DeleteCommand=Command(DeleteAsync,()=>!busy&&!host.QueueRunning&&selected!=null);
     }
     AsyncCommand Command(Func<Task> run,Func<bool> enabled){var c=new AsyncCommand(run,enabled);commands.Add(c);return c;}
-    public AsyncCommand RefreshCommand {get;}public AsyncCommand CaptureCommand {get;}public AsyncCommand SwitchCommand {get;}public AsyncCommand RenameCommand {get;}public AsyncCommand DeleteCommand {get;}
+    public AsyncCommand RefreshCommand {get;}public AsyncCommand CaptureCommand {get;}public AsyncCommand SwitchCommand {get;}public AsyncCommand UpdateCommand {get;}public AsyncCommand RenameCommand {get;}public AsyncCommand DeleteCommand {get;}
     public LocalizedOption[] Games {get;}=GameRegistrySpec.All.Select(g=>new LocalizedOption(g.GameId,"TaskGame_"+g.GameId)).ToArray();
     public ObservableCollection<GameAccountRowViewModel> Accounts {get;}=[];
     public string SelectedGame {get=>game;set{if(value==null||game==value)return;game=value;Raise();Fill();}}
@@ -118,6 +119,13 @@ public sealed class GameAccountsViewModel : ObservableObject
     {
         if(selected is not {} row)return;
         await Act(()=>host.Companion().SwitchAccountAsync(row.Id,host.Lifetime),a=>Text.F("GameAccountSwitched",a.Label));
+    }
+    /// <summary>"Update snapshot": overwrite the selected account with the game's current sign-in, keeping its id and label,
+    /// so every task bound to it keeps working (after a manual re-login when the saved token expired).</summary>
+    async Task UpdateAsync()
+    {
+        if(selected is not {} row||!dialogs.Confirm(Text.F("GameAccountConfirmUpdate",row.Label)))return;
+        await Act(()=>host.Companion().RefreshAccountAsync(row.Id,host.Lifetime),a=>Text.F("GameAccountUpdatedSnapshot",a.Label));
     }
     async Task RenameAsync()
     {

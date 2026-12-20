@@ -2,7 +2,7 @@
 
 MiniDesk is a standard multi-connection RDP workbench and manual game-daily task queue manager for Windows 11 x64, built on .NET 10 and WPF.
 
-Current version: **0.6.0**.
+Current version: **0.6.1**.
 
 Typical targets:
 
@@ -31,7 +31,7 @@ You prepare and maintain the host-side multi-session environment yourself.
 - **Full-height task queue + 3-tab right pane:**
   - **Execution log (default tab):** full-height virtualized monospace log with auto-scroll, line-count badge, **Copy**, and **Clear display**. Starting a queue or step automatically switches here.
   - **Task settings:** add from templates (BetterGI, March7th Assistant, ZZZ OneDragon, MaaPetit, Custom), duplicate tasks for multiple accounts of the same game, configure working folder, executable, arguments, completion mode (`process_exit` or `log_pattern` regex), game process cleanup, and companion runner settings.
-  - **Game accounts:** capture, switch, rename, and delete saved login sessions (`genshin_cn`, `hsr_cn`, `zzz_os`, `petit_cn`). Switching is refused while the game is running unless the task is allowed to close it first.
+  - **Game accounts:** capture, switch, update snapshot in place, rename, and delete saved login sessions (`genshin_cn`, `hsr_cn`, `zzz_os`, `petit_cn`). After a bound task passes and the game exits, rotated `MIHOYOSDK_ADL_PROD_*` tokens are automatically refreshed in place. Switching is refused while the game is running unless the task is allowed to close it first.
 - **Strictly manual execution:** nothing runs on a timer or schedule; tasks only run when you click **Start queue** or **Run step**.
 - **Companion runner (`tools/daily-orchestrator/orchestrator.py --serve`):** runs inside the target Windows account (e.g. Account B) over loopback TCP `127.0.0.1:28766`, executes each step inside a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), decodes UTF-8/GBK output cleanly, and switches accounts inside Account B without cross-session access. Local mode is also supported for single-account use.
 

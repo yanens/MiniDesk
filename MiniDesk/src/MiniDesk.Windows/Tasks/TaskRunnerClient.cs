@@ -119,6 +119,16 @@ public sealed class TaskRunnerClient(string host,int port,Func<char[]> secret) :
         Account(await CallAsync(TaskRunnerProtocol.AccountsCapture(gameId,label),"account_saved",token));
     public async Task<GameAccountInfo> SwitchAccountAsync(string accountId,CancellationToken token=default)=>
         Account(await CallAsync(TaskRunnerProtocol.AccountsSwitch(accountId),"account_switched",token));
+    /// <summary>accounts_refresh → account_saved. A runner from before Phase 7A answers "unknown message type": reported as
+    /// runner_outdated so the user knows to update and restart the companion runner.</summary>
+    public async Task<GameAccountInfo> RefreshAccountAsync(string accountId,CancellationToken token=default)
+    {
+        try {return Account(await CallAsync(TaskRunnerProtocol.AccountsRefresh(accountId),"account_saved",token));}
+        catch(CompanionException e) when(e.Code=="refused"&&e.Message.Contains("unknown message type",StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CompanionException("runner_outdated","this companion runner does not support accounts_refresh");
+        }
+    }
     public async Task<GameAccountInfo> RenameAccountAsync(string accountId,string label,CancellationToken token=default)=>
         Account(await CallAsync(TaskRunnerProtocol.AccountsRename(accountId,label),"account_saved",token));
     public Task DeleteAccountAsync(string accountId,CancellationToken token=default)=>CallAsync(TaskRunnerProtocol.AccountsDelete(accountId),"ack",token);

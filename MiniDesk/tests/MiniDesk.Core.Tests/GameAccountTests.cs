@@ -17,6 +17,7 @@ public sealed class GameAccountTests
     const string Cn="MIHOYOSDK_ADL_PROD_CN_h3123967166";
     static readonly byte[] SecretA=Encoding.ASCII.GetBytes("\u0001SECRET-TOKEN-ACCOUNT-A\0SECRET-TOKEN-ACCOUNT-A");
     static readonly byte[] SecretB=Encoding.ASCII.GetBytes("\u0002SECRET-TOKEN-ACCOUNT-B\0SECRET-TOKEN-ACCOUNT-B");
+    static readonly byte[] SecretA2=Encoding.ASCII.GetBytes("\u0003SECRET-TOKEN-ACCOUNT-A-ROTATED\0SECRET-TOKEN-ACCOUNT-A-ROTATED");   // A after the game rotated its token
 
     sealed class FakeRegistry : IGameRegistry
     {
@@ -194,11 +195,101 @@ public sealed class GameAccountTests
         });
     }
 
+    // ------------------------------------------------------------------ Phase 7A: in-place snapshot refresh
+    static JsonObject Record(string path,string id)=>JsonNode.Parse(File.ReadAllText(path))!["accounts"]!.AsArray().Select(a=>a!.AsObject()).Single(a=>(string?)a["id"]==id);
+    [Fact] public void RefreshOverwritesInPlaceAndGuardsAgainstOtherAccounts()
+    {
+        var (service,registry,_,path)=Accounts();
+        SignIn(registry,SecretA);var a=service.Capture("genshin_cn","Main");
+        var before=Record(path,a.Id);
+        SignIn(registry,SecretA2);
+        var refreshed=service.Refresh(a.Id);
+        Assert.Equal((a.Id,"genshin_cn","Main",true,a.CreatedAt),(refreshed.Id,refreshed.GameId,refreshed.Label,refreshed.IsActive,refreshed.CreatedAt));
+        var after=Record(path,a.Id);
+        Assert.Equal(((string?)before["createdAt"],(string?)before["subkey"]),((string?)after["createdAt"],(string?)after["subkey"]));
+        Assert.Equal(GameAccounts.Fingerprint([new(Cn,GameAccounts.RegBinary,SecretA2)]),(string?)after["fingerprint"]);
+        Assert.NotEqual((string?)before["payload"],(string?)after["payload"]);
+        Assert.Single(service.List("genshin_cn").Accounts);
+        Assert.Equal(1,(int?)JsonNode.Parse(File.ReadAllText(path))!["schemaVersion"]);
+        Assert.DoesNotContain("SECRET",File.ReadAllText(path));
+        SignIn(registry,SecretB);service.Switch(a.Id);Assert.Equal(SecretA2,registry.Value(Genshin,Cn));   // switching back writes the rotated token
+
+        SignIn(registry,SecretB);var b=service.Capture("genshin_cn","Alt");
+        var duplicate=Assert.Throws<CompanionException>(()=>service.Refresh(a.Id));
+        Assert.Equal("duplicate_login",duplicate.Code);Assert.Contains("'Alt'",duplicate.Message);
+        Assert.Equal(GameAccounts.Fingerprint([new(Cn,GameAccounts.RegBinary,SecretA2)]),(string?)Record(path,a.Id)["fingerprint"]);
+        Assert.Equal("not_found",Assert.Throws<CompanionException>(()=>service.Refresh("deadbeef")).Code);
+        Assert.Equal("not_found",Assert.Throws<CompanionException>(()=>service.Refresh(b.Id,"hsr_cn")).Code);
+        registry.Keys.Clear();
+        Assert.Equal("no_login",Assert.Throws<CompanionException>(()=>service.Refresh(b.Id)).Code);
+    }
+    [Fact] public void RefreshIfChangedOnlyTakesARotatedClosedUnclaimedLogin()
+    {
+        var (service,registry,running,path)=Accounts();
+        SignIn(registry,SecretA);var a=service.Capture("genshin_cn","A");
+        string unchanged=File.ReadAllText(path);
+        Assert.Equal((false,"A"),service.RefreshIfChanged(a.Id,"genshin_cn"));Assert.Equal(unchanged,File.ReadAllText(path));
+        SignIn(registry,SecretA2);running.Add("YuanShen.exe");
+        Assert.Equal((false,"A"),service.RefreshIfChanged(a.Id));Assert.Equal(unchanged,File.ReadAllText(path));   // game still running
+        running.Clear();registry.Keys.Clear();
+        Assert.Equal((false,"A"),service.RefreshIfChanged(a.Id));                                                  // signed out
+        SignIn(registry,SecretA2);
+        Assert.Equal((true,"A"),service.RefreshIfChanged(a.Id,"genshin_cn"));
+        Assert.Equal(GameAccounts.Fingerprint([new(Cn,GameAccounts.RegBinary,SecretA2)]),(string?)Record(path,a.Id)["fingerprint"]);
+        Assert.Equal("A",(string?)Record(path,a.Id)["label"]);
+        SignIn(registry,SecretB);service.Capture("genshin_cn","B");
+        string withB=File.ReadAllText(path);
+        Assert.Equal((false,"A"),service.RefreshIfChanged(a.Id));Assert.Equal(withB,File.ReadAllText(path));      // live login is B's
+        Assert.Throws<CompanionException>(()=>service.RefreshIfChanged(a.Id,"zzz_os"));
+    }
+    static TaskQueueItem RotatingTask(string dir,string accountId,bool fail)
+    {
+        // The tool "is the game": it rewrites the login value file the fake registry reads (the token rotated while it ran).
+        File.WriteAllText(Path.Combine(dir,"rotate.cmd"),"@echo off\r\necho rotated>\"%~dp0rotated.flag\"\r\necho tool ran\r\n"+(fail?"exit /b 3\r\n":"exit /b 0\r\n"));
+        return TaskTemplates.Create(TaskTemplates.Custom) with {Id="genshin",Name="genshin",WorkingDir=dir,Executable="rotate.cmd",TimeoutMinutes=1,CooldownSeconds=0,
+            GameId="genshin_cn",GameAccountId=accountId,StopGameAfterRun=false,GameProcessNames=[]};
+    }
+    /// <summary>Registry whose account-A login value rotates once the fake tool has run (flag file).</summary>
+    sealed class RotatingRegistry(FakeRegistry inner,string flag) : IGameRegistry
+    {
+        public IReadOnlyList<GameRegistryValue>? Read(string subkey)
+        {
+            if(File.Exists(flag)&&inner.Keys.TryGetValue(Genshin,out var key)&&key.TryGetValue(Cn,out var v)&&v.Data.SequenceEqual(SecretA))inner.Set(Genshin,Cn,GameAccounts.RegBinary,SecretA2);
+            return inner.Read(subkey);
+        }
+        public void Write(string subkey,IReadOnlyList<GameRegistryValue> values,IEnumerable<string> remove)=>inner.Write(subkey,values,remove);
+    }
+    [Fact] public async Task LocalRunnerRefreshesTheSnapshotAfterPassOnly()
+    {
+        foreach(bool fail in new[]{false,true})
+        {
+            string dir=Temp();string path=Path.Combine(dir,"game-accounts.json");
+            var inner=new FakeRegistry();var registry=new RotatingRegistry(inner,Path.Combine(dir,"rotated.flag"));
+            var running=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var service=new LocalGameAccountService(path,registry,running.Contains,b=>[..Encoding.ASCII.GetBytes("FAKE"),..Xor(b)],b=>Xor(b[4..]));
+            SignIn(inner,SecretA);var a=service.Capture("genshin_cn","Main");SignIn(inner,SecretB);
+            var runner=new LocalTaskQueueRunner(Path.Combine(dir,"logs"),service,running.Contains){PollInterval=TimeSpan.FromMilliseconds(20)};
+            var (result,events)=await RunLocal(runner,RotatingTask(dir,a.Id,fail));
+            Assert.Equal(fail?"FAILED":"PASS",result.Overall);
+            Assert.Equal(SecretA2,registry.Read(Genshin)!.Single(v=>v.Name==Cn).Data);   // the "game" rotated A's token either way
+            var lines=events.Where(e=>e.Type==TaskRunEvent.StepLog).Select(e=>e.Line!).ToList();
+            var record=Record(path,a.Id);
+            Assert.Equal((a.Id,"Main"),((string?)record["id"],(string?)record["label"]));
+            string expected=GameAccounts.Fingerprint([new(Cn,GameAccounts.RegBinary,fail?SecretA:SecretA2)]);
+            Assert.Equal(expected,(string?)record["fingerprint"]);
+            Assert.Equal(!fail,lines.Contains("Refreshed saved account snapshot 'Main'"));
+            Assert.Single(JsonNode.Parse(File.ReadAllText(path))!["accounts"]!.AsArray());
+            string all=string.Join("\n",events.Select(e=>e.Line+e.Detail));
+            Assert.DoesNotContain("SECRET",all);Assert.DoesNotContain(expected,all);Assert.DoesNotContain((string)record["payload"]!,all);
+            if(!fail)Assert.True(lines.IndexOf("Refreshed saved account snapshot 'Main'")>lines.FindIndex(l=>l.Contains("tool ran")));
+        }
+    }
+
     // ------------------------------------------------------------------ error texts
     [Fact] public void EveryCompanionErrorCodeIsLocalized()
     {
         var text=new Text();
-        string[] codes=["unknown_game","no_login","game_running","not_found","invalid_label","too_many","store_error","unavailable","io_error","queue_running","refused"];
+        string[] codes=["unknown_game","no_login","game_running","not_found","invalid_label","too_many","store_error","unavailable","io_error","queue_running","refused","duplicate_login","runner_outdated"];
         foreach(string language in new[]{"en-US","zh-CN","ja-JP"})
         {
             var catalog=text.Catalog(language);

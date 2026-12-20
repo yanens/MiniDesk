@@ -206,6 +206,41 @@ public sealed class TaskRunnerClientTests
             Assert.All(mock.Received.Where(l=>l.Contains("\"auth\"")),line=>Assert.Contains("\"role\":\"rpc\"",line));
         }
     }
+    /// <summary>Phase 7A: accounts_refresh wire format, account_saved reply, typed errors, and the message for a runner from before 7A.</summary>
+    [Fact] public async Task RefreshAccountSendsAccountsRefreshAndMapsErrors()
+    {
+        bool outdated=false;
+        await using var mock=new MockRunner(async(r,w)=>
+        {
+            if(!await Authenticate(r,w))return;
+            while(await r.ReadLineAsync() is {} line)
+            {
+                var m=JsonNode.Parse(line)!;
+                string id=(string?)m["accountId"]??"";
+                string reply=outdated?"""{"type":"error","message":"unknown message type 'accounts_refresh'"}"""
+                    :(string?)m["type"]!="accounts_refresh"?"""{"type":"error","code":"refused","message":"unexpected"}"""
+                    :id=="0a1b2c3d"?"""{"type":"account_saved","command":"accounts_refresh","account":{"id":"0a1b2c3d","gameId":"genshin_cn","label":"Main","createdAt":"2026-12-10T08:00:00Z","updatedAt":"2026-12-16T09:30:00Z","isActive":true}}"""
+                    :id=="0a1b2c3e"?"""{"type":"error","command":"accounts_refresh","code":"duplicate_login","message":"Current sign-in already belongs to another saved account 'Alt'"}"""
+                    :"""{"type":"error","command":"accounts_refresh","code":"queue_running","message":"a queue is running: try again when it has finished"}""";
+                await w.WriteLineAsync(reply);
+            }
+        });
+        var client=Client(mock.Port);
+        var saved=await client.RefreshAccountAsync("0a1b2c3d");
+        Assert.Equal(new GameAccountInfo("0a1b2c3d","genshin_cn","Main","2026-12-10T08:00:00Z","2026-12-16T09:30:00Z",true),saved);
+        Assert.Equal("duplicate_login",(await Assert.ThrowsAsync<CompanionException>(()=>client.RefreshAccountAsync("0a1b2c3e"))).Code);
+        Assert.Equal("queue_running",(await Assert.ThrowsAsync<CompanionException>(()=>client.RefreshAccountAsync("0a1b2c3f"))).Code);
+        outdated=true;
+        Assert.Equal("runner_outdated",(await Assert.ThrowsAsync<CompanionException>(()=>client.RefreshAccountAsync("0a1b2c3d"))).Code);
+        lock(mock.Received)
+        {
+            var request=JsonNode.Parse(mock.Received.First(l=>l.Contains("accounts_refresh")))!.AsObject();
+            Assert.Equal(["type","accountId"],request.Select(p=>p.Key));
+            Assert.Equal(("accounts_refresh","0a1b2c3d"),((string?)request["type"],(string?)request["accountId"]));
+            Assert.All(mock.Received.Where(l=>l.Contains("\"auth\"")),line=>Assert.Contains("\"role\":\"rpc\"",line));
+        }
+        Assert.Equal("""{"type":"accounts_refresh","accountId":"0a1b2c3d"}""",Encoding.UTF8.GetString(TaskRunnerProtocol.AccountsRefresh("0a1b2c3d")).TrimEnd('\n'));
+    }
     [Fact] public async Task CompanionCallsAreRefusedWhileThisClientFollowsARun()
     {
         var release=new TaskCompletionSource();

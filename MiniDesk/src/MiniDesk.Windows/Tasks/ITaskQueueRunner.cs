@@ -30,6 +30,9 @@ public interface IRunnerCompanionApi
     Task<GameAccountList> ListAccountsAsync(string? gameId,CancellationToken token=default);
     Task<GameAccountInfo> CaptureAccountAsync(string gameId,string label,CancellationToken token=default);
     Task<GameAccountInfo> SwitchAccountAsync(string accountId,CancellationToken token=default);
+    /// <summary>Overwrites the saved snapshot with the game's current sign-in in place (same id and label).
+    /// CompanionException codes: no_login, duplicate_login, not_found, queue_running, runner_outdated (older runner).</summary>
+    Task<GameAccountInfo> RefreshAccountAsync(string accountId,CancellationToken token=default);
     Task<GameAccountInfo> RenameAccountAsync(string accountId,string label,CancellationToken token=default);
     Task DeleteAccountAsync(string accountId,CancellationToken token=default);
 }

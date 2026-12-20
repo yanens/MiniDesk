@@ -73,6 +73,11 @@ public class WpfResourceTests
             Assert.True(tab.IsSelected);
         }
         foreach(string name in new[]{"AccountPicker","GamePicker","AccountList","DuplicateTaskButton","EditorFeedbackText","EditorActionBar","QueueSettingsExpander","LogCard","CopyLogButton","LogList","EditorStack"})Assert.NotNull(view.FindName(name));
+        // 7A: "Update snapshot" beside Capture / Switch / Rename / Delete in the Game accounts tab.
+        var update=Assert.IsType<Button>(view.FindName("UpdateAccountButton"));
+        Assert.Equal("UpdateCommand",System.Windows.Data.BindingOperations.GetBinding(update,Button.CommandProperty)?.Path.Path);
+        DependencyObject? owner=update;while(owner!=null&&owner is not TabItem)owner=LogicalTreeHelper.GetParent(owner);
+        Assert.Equal("GameAccountsTab",Assert.IsType<TabItem>(owner).Name);
         // 6D: Start / Skip / Stop moved to the main window top bar.
         foreach(string gone in new[]{"ToolConfigTab","ConfigEditor","ConfigSearch","ConfigFilePicker","StartQueueButton","LogRow","LogSplitter","LogToggleButton"})Assert.Null(view.FindName(gone));
         Assert.Equal("CopyLogCommand",System.Windows.Data.BindingOperations.GetBinding((Button)view.FindName("CopyLogButton"),Button.CommandProperty)?.Path.Path);
